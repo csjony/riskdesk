@@ -1,0 +1,17 @@
+{
+  "note": "A made-up watchlist in the shape of a sanctions list and a PEP list. Every name here is invented for the demo.",
+  "entries": [
+    {"id": "SAN-1001", "list": "Sanctions (sample)", "kind": "person", "name": "Dorian Vashkevich", "aliases": ["Dorian Vashkevitch", "D. Vashkevich"], "dob": "1971-03-14", "country": "BY", "program": "Sample program A"},
+    {"id": "SAN-1002", "list": "Sanctions (sample)", "kind": "person", "name": "Marisol Quintero Lagos", "aliases": ["Marisol Quintero"], "dob": "1980-11-02", "country": "VE", "program": "Sample program B"},
+    {"id": "SAN-1003", "list": "Sanctions (sample)", "kind": "entity", "name": "Kestrel Maritime Holdings Ltd", "aliases": ["Kestrel Maritime", "KMH Shipping"], "country": "AE", "program": "Sample program A"},
+    {"id": "SAN-1004", "list": "Sanctions (sample)", "kind": "person", "name": "Anselm Grbić", "aliases": ["Anselm Grbic", "Anzelm Grbich"], "dob": "1966-07-21", "country": "RS", "program": "Sample program C"},
+    {"id": "SAN-1005", "list": "Sanctions (sample)", "kind": "entity", "name": "Northwind Precious Metals Trading LLC", "aliases": ["NPM Trading"], "country": "TR", "program": "Sample program B"},
+    {"id": "SAN-1006", "list": "Sanctions (sample)", "kind": "person", "name": "Yevgenia Oriol", "aliases": ["Evgenia Oriol", "Jevgenija Oriola"], "dob": "1985-01-30", "country": "LV", "program": "Sample program A"},
+    {"id": "SAN-1007", "list": "Sanctions (sample)", "kind": "person", "name": "Tobiah Mwangi-Kerr", "aliases": ["Tobias Kerr"], "dob": "1977-09-09", "country": "KE", "program": "Sample program C"},
+    {"id": "SAN-1008", "list": "Sanctions (sample)", "kind": "entity", "name": "Helios Arc Logistics", "aliases": ["Helios ARC"], "country": "MY", "program": "Sample program B"},
+    {"id": "PEP-2001", "list": "PEP (sample)", "kind": "person", "name": "Camille Haddou-Renard", "aliases": ["Camille Renard"], "dob": "1969-05-18", "country": "FR", "program": "Former deputy minister (sample)"},
+    {"id": "PEP-2002", "list": "PEP (sample)", "kind": "person", "name": "Rafael Ondra", "aliases": [], "dob": "1974-12-03", "country": "CZ", "program": "Member of parliament (sample)"},
+    {"id": "PEP-2003", "list": "PEP (sample)", "kind": "person", "name": "Ingrid Solveig Arnesen", "aliases": ["Ingrid Arnesen"], "dob": "1962-08-27", "country": "NO", "program": "Central bank board (sample)"},
+    {"id": "PEP-2004", "list": "PEP (sample)", "kind": "person", "name": "Kwabena Asante-Larbi", "aliases": ["K. Asante-Larbi"], "dob": "1971-02-11", "country": "GH", "program": "State company director (sample)"}
+  ]
+}

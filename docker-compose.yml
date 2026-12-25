@@ -1,0 +1,36 @@
+# The API with PostgreSQL and an observability stack:
+#   OpenTelemetry Collector -> Jaeger (traces, http://localhost:16686)
+#                           -> Prometheus (metrics, http://localhost:9090)
+# The tokens below are for local use only; set your own hashes in production.
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: riskdesk, POSTGRES_PASSWORD: riskdesk-local, POSTGRES_DB: riskdesk }
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "riskdesk"], interval: 2s, retries: 30 }
+
+  api:
+    build: .
+    ports: ["8080:8080"]
+    depends_on: { db: { condition: service_healthy }, collector: { condition: service_started } }
+    environment:
+      DATABASE_URL: postgres://riskdesk:riskdesk-local@db:5432/riskdesk
+      # sha256("local-ingest-token"), sha256("local-analyst-token"), sha256("local-lead-token")
+      RISKDESK_TOKENS: "payments:ingest:86136c15976d1ea18f00d08d877d04d3f40db0cae0d99541f92f1ade26ad9233,maya:analyst:401dbfdc044a219e858374c1329cae03d66c697b370aa26662d6c4b0475d4732,ola:lead:1afbca78441b9ffcbcef0d53cf7c227912c3fc8991dde4b66cb86937311156a6"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+      OTEL_SERVICE_NAME: riskdesk
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: ["./ops/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.66.0
+    ports: ["16686:16686"]
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes: ["./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./ops/alerts.yml:/etc/prometheus/alerts.yml:ro"]
+    ports: ["9090:9090"]

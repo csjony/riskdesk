@@ -1,0 +1,214 @@
+// Builds the demo console's data: made-up customers and two weeks of transactions with
+// fraud and money-laundering patterns planted in ordinary activity, run through the real
+// rules and workflow, with every span recorded. Run: npm run demo -- ../web/public/demo.json
+
+import { writeFileSync } from "node:fs";
+import { context, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
+import list from "../data/watchlist.json" with { type: "json" };
+import { MemoryRepo } from "../src/memory-repo.js";
+import { RULES } from "../src/rules/index.js";
+import type { ListEntry } from "../src/screening.js";
+import { Service, type Actor } from "../src/service.js";
+import type { Customer, Transaction, TxKind } from "../src/types.js";
+
+const exporter = new InMemorySpanExporter();
+const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+trace.setGlobalTracerProvider(provider);
+
+// A seeded generator, so every build produces the same data.
+let seed = 20261214;
+const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const pick = <T>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)]!;
+const between = (a: number, b: number) => a + rnd() * (b - a);
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+const ASOF = new Date("2026-12-14T17:00:00Z");
+const START = new Date("2026-12-01T00:00:00Z");
+const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 11, day, hour, minute));
+
+const FIRST = ["Ana", "Ben", "Chiara", "Daniel", "Elif", "Farah", "Gustav", "Hana", "Ivo", "Jonas", "Kira", "Luca", "Mira", "Nils", "Oona", "Pavel", "Quinn", "Rosa", "Stefan", "Tara", "Uma", "Viktor", "Wren", "Ximena", "Yusuf", "Zoe"];
+const LAST = ["Abara", "Brandt", "Castell", "Dimas", "Eklund", "Ferrante", "Gallo", "Halloran", "Ishikawa", "Jansen", "Kowal", "Lindgren", "Moreau", "Novak", "Ortega", "Petrov", "Quist", "Rinaldi", "Sato", "Tamm", "Urquhart", "Varga", "Weiss", "Yilmaz", "Zeller"];
+const COUNTRIES = ["DE", "NL", "FR", "ES", "IE", "SE", "PL", "PT", "IT", "AT"];
+
+const customers: Customer[] = [];
+const add = (c: Partial<Customer> & { id: string; name: string }) => {
+  const full: Customer = { country: "DE", createdAt: new Date("2024-03-01"), riskTier: "low", pep: false, ...c };
+  customers.push(full);
+  return full;
+};
+const used = new Set<string>();
+for (let i = 1; i <= 70; i++) {
+  let name = "";
+  do name = `${pick(FIRST)} ${pick(LAST)}`; while (used.has(name));
+  used.add(name);
+  add({ id: `C${String(i).padStart(4, "0")}`, name, country: pick(COUNTRIES), riskTier: rnd() < 0.1 ? "medium" : "low",
+    createdAt: new Date(Date.UTC(2023 + Math.floor(rnd() * 3), Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 27))) });
+}
+// The people in the planted patterns.
+const tomas = add({ id: "C0101", name: "Tomas Lindqvist", country: "SE" });
+const mule = add({ id: "C0102", name: "Rio Castell", country: "ES", createdAt: new Date("2026-11-20"), riskTier: "medium" });
+const ines = add({ id: "C0103", name: "Ines Ferrante", country: "IT" });
+const cardTester = add({ id: "C0104", name: "Kai Moreau", country: "FR", createdAt: new Date("2026-12-09") });
+const ring = ["C0105", "C0106", "C0107", "C0108"].map((id, i) => add({ id, name: ["Lena Varga", "Mo Varga", "Lev Tamm", "Ada Quist"][i]!, country: "PL", createdAt: new Date("2026-12-02") }));
+const hrc = add({ id: "C0109", name: "Darius Eklund", country: "AT", riskTier: "high" });
+const dormant = add({ id: "C0110", name: "Greta Halloran", country: "IE", createdAt: new Date("2022-05-01") });
+const burst = add({ id: "C0111", name: "Nico Sato", country: "NL" });
+const evgenia = add({ id: "C0112", name: "Evgenia Oriol", dob: "1985-01-30", country: "LV" });
+const camille = add({ id: "C0113", name: "Camille Renard", dob: "1969-05-18", country: "FR" });
+const rafael = add({ id: "C0114", name: "Rafael Ondra", dob: "1991-06-12", country: "SK" });
+const kestrel = add({ id: "C0115", name: "Kestrel Maritime Ltd", country: "AE", riskTier: "medium" });
+const victims = customers.slice(10, 16);
+
+const txs: Transaction[] = [];
+let txn = 0;
+const t = (c: Customer, kind: TxKind, amount: number, when: Date, extra: Partial<Transaction> = {}) => {
+  const x: Transaction = { id: `TX${String(++txn).padStart(5, "0")}`, customerId: c.id, kind, amount: cents(amount), currency: "EUR", counterparty: null,
+    country: null, deviceId: `dev-${c.id}`, ip: null, status: "completed", createdAt: when, ...extra };
+  txs.push(x);
+  return x;
+};
+
+// Ordinary activity: salary in, card spending, rent and a few transfers to the same payees.
+for (const c of customers) {
+  if (c === dormant || c === kestrel) continue;
+  const salary = between(2_200, 5_800);
+  const payees = [`ACC-${c.id}-rent`, `ACC-${c.id}-p1`, `ACC-${c.id}-p2`];
+  for (const month of [8, 9, 10, 11]) {
+    const day = month === 11 ? 1 : 28;
+    t(c, "deposit", salary, new Date(Date.UTC(2026, month === 11 ? 11 : month, day, 7)), { counterparty: "EMPLOYER" });
+    t(c, "transfer_out", salary * 0.32, new Date(Date.UTC(2026, month === 11 ? 11 : month, day + (month === 11 ? 1 : 0), 9)), { counterparty: payees[0]! });
+  }
+  for (let d = 1; d <= 14; d++) {
+    const n = Math.floor(between(0, 3));
+    for (let k = 0; k < n; k++) t(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
+    if (rnd() < 0.12) t(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: pick(payees.slice(1)) });
+  }
+}
+for (const m of [9, 10]) t(kestrel, "deposit", between(30_000, 60_000), new Date(Date.UTC(2026, m, 5, 10)), { counterparty: "CLIENT-SHIPPING" });
+
+// 1. Structuring: four cash deposits just under 10,000 over two days.
+[[3, 10, 9_400], [3, 15, 9_650], [4, 11, 9_800], [4, 16, 9_900]].forEach(([d, h, a]) => t(tomas, "deposit", a!, at(d!, h!, 12), { counterparty: "CASH-BRANCH" }));
+// 2. A pass-through account: money in from strangers, out within the hour, to a high-risk country.
+t(mule, "transfer_in", 6_200, at(5, 13, 2), { counterparty: "ACC-UNKNOWN-1" });
+t(mule, "transfer_out", 5_900, at(5, 13, 48), { counterparty: "ACC-OFFSHORE-3", country: "AE" });
+t(mule, "transfer_in", 4_800, at(9, 20, 10), { counterparty: "ACC-UNKNOWN-2" });
+t(mule, "withdrawal", 4_600, at(9, 21, 5), { counterparty: "ACC-OFFSHORE-3", country: "VE" });
+// 3. Scam victims all paying the same collection account on one day.
+victims.forEach((v, i) => t(v, "transfer_out", between(350, 950), at(8, 9 + i, 20), { counterparty: "ACC-7731" }));
+// 4. Account takeover: password reset at night, then a new device pays a new payee.
+const ato = { kind: "password_reset" as const, at: at(10, 1, 14) };
+t(ines, "transfer_out", 2_400, at(10, 3, 2), { counterparty: "ACC-NEW-5521", deviceId: "dev-unknown-88", ip: "203.0.113.77" });
+// 5. Card testing on a week-old account.
+for (let k = 0; k < 7; k++) t(cardTester, "card_charge", between(0.5, 3), at(11, 2, 10 + k), { counterparty: "MERCHANT-DONATE", status: k % 3 === 2 ? "completed" : "declined" });
+// 6. One phone behind four new accounts, one of them paying a high-risk country.
+ring.forEach((c, i) => t(c, "deposit", 50 + i * 10, at(6, 12, i * 7), { deviceId: "dev-shared-1" }));
+t(ring[3]!, "transfer_out", 1_900, at(6, 12, 40), { deviceId: "dev-shared-1", counterparty: "ACC-IR-02", country: "IR" });
+// 7. A high-risk customer paying a high-risk jurisdiction.
+t(hrc, "transfer_out", 3_100, at(12, 10, 30), { counterparty: "ACC-MM-77", country: "MM" });
+// 8. Dormant since September, then a large payment.
+t(dormant, "deposit", 150, new Date("2026-09-20T10:00:00Z"));
+t(dormant, "card_charge", 90, new Date("2026-09-22T10:00:00Z"));
+t(dormant, "transfer_out", 8_000, at(13, 15, 5), { counterparty: "ACC-CAR-DEALER" });
+// 9. Eight transfers in eight minutes.
+for (let k = 0; k < 8; k++) t(burst, "transfer_out", between(40, 90), at(14, 9, k), { counterparty: `ACC-${burst.id}-p1` });
+
+txs.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+
+let clock = ASOF;
+let ids = 0;
+const repo = new MemoryRepo();
+const svc = new Service(repo, { now: () => clock, id: (p) => `${p}-${String(++ids).padStart(4, "0")}`, watchlist: list.entries as ListEntry[] });
+
+for (const c of customers) await repo.upsertCustomer(c);
+await repo.addProfileChange(ines.id, ato.kind, ato.at);
+
+// Screening at onboarding (dated to the customer's creation, or Dec 1 for older customers).
+for (const c of customers) await svc.screenCustomer(c, "system", c.createdAt > START ? c.createdAt : START);
+
+const traces: Record<string, unknown[]> = {};
+const latencies: number[] = [];
+for (const x of txs) {
+  if (x.createdAt < START) { await repo.insertTransaction(x); continue; } // history before the window
+  exporter.reset();
+  const r = await svc.ingest(x);
+  await provider.forceFlush();
+  const root = exporter.getFinishedSpans().find((s) => s.name === "ingest transaction");
+  if (root) latencies.push(+(root.duration[0] * 1e3 + root.duration[1] / 1e6).toFixed(3));
+  if (r.alertId) {
+    const spans = exporter.getFinishedSpans();
+    const t0 = Math.min(...spans.map((s) => s.startTime[0] * 1e3 + s.startTime[1] / 1e6));
+    traces[r.alertId] = spans.map((s) => ({
+      name: s.name, spanId: s.spanContext().spanId, parentId: s.parentSpanContext?.spanId ?? null, traceId: s.spanContext().traceId,
+      startMs: +(s.startTime[0] * 1e3 + s.startTime[1] / 1e6 - t0).toFixed(3), durationMs: +(s.duration[0] * 1e3 + s.duration[1] / 1e6).toFixed(3),
+      attributes: s.attributes, error: s.status.code === 2,
+    })).sort((a, b) => a.startMs - b.startMs);
+  }
+}
+
+// A team working the queue.
+const maya: Actor = { name: "Maya Okafor", role: "analyst" };
+const dev: Actor = { name: "Dev Ahn", role: "analyst" };
+const ola: Actor = { name: "Ola Berg", role: "lead" };
+const sam: Actor = { name: "Sam Reyes", role: "lead" };
+const alerts = await repo.listAlerts();
+const alertOf = (c: Customer, rule?: string) => alerts.filter((a) => a.customerId === c.id && (!rule || a.hits.some((h) => h.ruleId === rule)));
+const step = async (when: Date, fn: () => Promise<unknown>) => { clock = when; await fn(); };
+
+const caseT = await (async () => { clock = at(5, 9); return svc.openCase(alertOf(tomas).map((a) => a.id), maya); })();
+await step(at(5, 9, 40), () => svc.addNote(caseT.id, maya, "Four cash deposits at two branches in two days, 38,750 in all. No business on file that takes cash."));
+await step(at(5, 11), () => svc.propose(caseT.id, maya, "report_filed", "Deposits sit just under the threshold, a structuring pattern; suspicious activity report drafted."));
+await step(at(5, 14), () => svc.decide(caseT.id, ola, false, "Add the branch CCTV request reference before we file."));
+await step(at(6, 10), () => svc.addNote(caseT.id, maya, "CCTV requested from both branches, reference added to the file."));
+await step(at(6, 10, 20), () => svc.propose(caseT.id, maya, "report_filed", "Structuring pattern with branch evidence requested; report filed."));
+await step(at(6, 15), () => svc.decide(caseT.id, ola, true));
+
+const caseM = await (async () => { clock = at(9, 22); return svc.openCase(alertOf(mule).map((a) => a.id), dev); })();
+await step(at(10, 9), () => svc.addNote(caseM.id, dev, "Account opened Nov 20. Twice now, money from unknown senders left within the hour for accounts abroad."));
+await step(at(10, 9, 30), () => svc.assign(caseM.id, dev, maya.name));
+
+const caseI = await (async () => { clock = at(10, 7); return svc.openCase(alertOf(ines).map((a) => a.id), maya); })();
+await step(at(10, 7, 25), () => svc.addNote(caseI.id, maya, "Called the customer: she didn't reset her password or make the payment. Card blocked, recall requested."));
+await step(at(10, 8), () => svc.propose(caseI.id, maya, "fraud_confirmed", "Customer confirms she didn't make the payment; account takeover."));
+await step(at(10, 9), () => svc.decide(caseI.id, sam, true));
+
+const caseK = await (async () => { clock = at(11, 8); return svc.openCase(alertOf(cardTester).map((a) => a.id), dev); })();
+await step(at(11, 8, 30), () => svc.addNote(caseK.id, dev, "Seven charges to a donation page within seven minutes, five declined. Classic card testing on a two-day-old account."));
+await step(at(11, 9), () => svc.propose(caseK.id, dev, "fraud_confirmed", "Card testing pattern; close the account and report the cards."));
+
+const caseD = await (async () => { clock = at(14, 8); return svc.openCase(alertOf(dormant).map((a) => a.id), maya); })();
+await step(at(14, 9), () => svc.addNote(caseD.id, maya, "Customer sent the car purchase invoice, matches the payee and amount."));
+await step(at(14, 9, 10), () => svc.propose(caseD.id, maya, "false_positive", "Documented car purchase from a dealer."));
+await step(at(14, 10), () => svc.decide(caseD.id, sam, true));
+
+// Screening reviews.
+const screenings = await repo.listScreenings();
+const sOf = (c: Customer) => screenings.find((s) => s.customerId === c.id)!;
+await step(at(2, 10), () => svc.reviewScreening(sOf(camille).id, ola, "confirmed", "Same person as the listed former deputy minister; enhanced due diligence started."));
+await step(at(2, 11), () => svc.reviewScreening(sOf(rafael).id, sam, "dismissed", "Different date of birth (1991 against 1974) and nationality; not the listed person."));
+void evgenia; void kestrel;
+
+const out = {
+  note: "Made-up customers, transactions and watchlist, generated by scripts/build-demo.ts.",
+  asOf: ASOF,
+  customers: [...repo.customers.values()],
+  transactions: repo.txs,
+  profileChanges: [...repo.profile.entries()].map(([customerId, v]) => v.map((p) => ({ customerId, ...p }))).flat(),
+  alerts: [...repo.alerts.values()],
+  cases: [...repo.cases.values()],
+  screenings: [...repo.screenings.values()],
+  audit: repo.audit,
+  traces,
+  latencies,
+  rules: RULES.map(({ evaluate: _e, ...r }) => ({ ...r, hits: [...repo.alerts.values()].filter((a) => a.hits.some((h) => h.ruleId === r.id)).length })),
+  watchlist: list.entries,
+};
+const file = process.argv[2] ?? "demo.json";
+writeFileSync(file, JSON.stringify(out));
+const a = out.alerts;
+console.log(`${out.transactions.length} transactions, ${a.length} alerts (${a.filter((x) => x.decision === "block").length} block), ${out.cases.length} cases, ` +
+  `${out.screenings.filter((s) => s.status !== "clear").length} screening matches, ${out.audit.length} audit entries -> ${file}`);
+for (const x of a) console.log(" ", x.id, x.customerId, x.score, x.decision, x.hits.map((h) => h.ruleId).join(","));
+console.log(" audit:", JSON.stringify(await svc.verifyAudit()));

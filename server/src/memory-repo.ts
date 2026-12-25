@@ -1,0 +1,63 @@
+import { GENESIS, seal, type AuditEntry } from "./audit.js";
+import { buildContext, type Alert, type Case, type ProfileChangeKind, type Repo, type Screening } from "./repo.js";
+import type { Customer, Transaction } from "./types.js";
+
+const clone = <T>(v: T): T => structuredClone(v);
+
+export class MemoryRepo implements Repo {
+  customers = new Map<string, Customer>();
+  txs: Transaction[] = [];
+  profile = new Map<string, { kind: ProfileChangeKind; at: Date }[]>();
+  alerts = new Map<string, Alert>();
+  cases = new Map<string, Case>();
+  screenings = new Map<string, Screening>();
+  audit: AuditEntry[] = [];
+  private lock: Promise<unknown> = Promise.resolve();
+
+  async tx<T>(fn: (r: Repo) => Promise<T>): Promise<T> {
+    // One transaction at a time, like a serialisable database would appear to a single caller.
+    const run = this.lock.then(() => fn(this));
+    this.lock = run.catch(() => undefined);
+    return run;
+  }
+  async upsertCustomer(c: Customer) { this.customers.set(c.id, clone(c)); }
+  async getCustomer(id: string) { return clone(this.customers.get(id) ?? null); }
+  async listCustomers() { return [...this.customers.values()].map(clone); }
+  async addProfileChange(customerId: string, kind: ProfileChangeKind, at: Date) {
+    this.profile.set(customerId, [...(this.profile.get(customerId) ?? []), { kind, at }]);
+  }
+  async insertTransaction(t: Transaction) {
+    if (this.txs.some((x) => x.id === t.id)) throw new Error(`duplicate transaction ${t.id}`);
+    this.txs.push(clone(t));
+  }
+  async getTransactions(ids: string[]) { return this.txs.filter((t) => ids.includes(t.id)).map(clone); }
+  async context(t: Transaction, customer: Customer) { return buildContext(t, customer, this.txs, this.profile.get(t.customerId) ?? []); }
+  async insertAlert(a: Alert) { this.alerts.set(a.id, clone(a)); }
+  async updateAlert(id: string, patch: Partial<Pick<Alert, "status" | "caseId">>) {
+    const a = this.alerts.get(id);
+    if (a) this.alerts.set(id, { ...a, ...patch });
+  }
+  async getAlert(id: string) { return clone(this.alerts.get(id) ?? null); }
+  async listAlerts(f: { status?: Alert["status"]; customerId?: string } = {}) {
+    return [...this.alerts.values()]
+      .filter((a) => (!f.status || a.status === f.status) && (!f.customerId || a.customerId === f.customerId))
+      .sort((a, b) => b.score - a.score || b.createdAt.getTime() - a.createdAt.getTime())
+      .map(clone);
+  }
+  async saveCase(c: Case) { this.cases.set(c.id, clone(c)); }
+  async getCase(id: string) { return clone(this.cases.get(id) ?? null); }
+  async listCases(f: { status?: Case["status"] } = {}) {
+    return [...this.cases.values()].filter((c) => !f.status || c.status === f.status).sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime()).map(clone);
+  }
+  async saveScreening(s: Screening) { this.screenings.set(s.id, clone(s)); }
+  async listScreenings(customerId?: string) { return [...this.screenings.values()].filter((s) => !customerId || s.customerId === customerId).map(clone); }
+  async getScreening(id: string) { return clone(this.screenings.get(id) ?? null); }
+  async appendAudit(e: Omit<AuditEntry, "seq" | "prevHash" | "hash">) {
+    const entry = seal({ ...clone(e), seq: this.audit.length + 1, prevHash: this.audit.at(-1)?.hash ?? GENESIS });
+    this.audit.push(entry);
+    return clone(entry);
+  }
+  async auditLog(f: { entity?: string; entityId?: string } = {}) {
+    return this.audit.filter((e) => (!f.entity || e.entity === f.entity) && (!f.entityId || e.entityId === f.entityId)).map(clone);
+  }
+}

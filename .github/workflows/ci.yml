@@ -1,0 +1,73 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: riskdesk }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    defaults: { run: { working-directory: server } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm, cache-dependency-path: server/package-lock.json }
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Tests, on MemoryRepo and PostgreSQL
+        run: npm test
+        env: { TEST_DATABASE_URL: "postgres://postgres:ci@localhost:5432/riskdesk" }
+      - run: npm run build
+
+  console:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: server
+      - run: npm run demo -- ../web/public/demo.json
+        working-directory: server
+      - run: npm ci && npm run typecheck && npm test && npm run build
+        working-directory: web
+
+  # Starts the whole stack and checks that a scored transaction shows up as a trace in
+  # Jaeger and as metrics in Prometheus.
+  observability:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build --wait
+      - name: Score transactions through the API
+        run: |
+          docker compose exec -T db psql -U riskdesk -c "insert into customers values ('c1','Ana Ruiz','ES',null,now(),'low',false)"
+          for a in 9400 9700 9900; do
+            curl -fsS -X POST localhost:8080/v1/transactions -H 'authorization: Bearer local-ingest-token' -H 'content-type: application/json' \
+              -d "{\"id\":\"t$a\",\"customerId\":\"c1\",\"kind\":\"deposit\",\"amount\":$a,\"currency\":\"EUR\"}"
+            echo
+          done | tee scored.txt
+          grep -q '"decision":"review"' scored.txt
+      - name: The trace is in Jaeger, with a span per rule
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "localhost:16686/api/traces?service=riskdesk&operation=ingest%20transaction&limit=5" > traces.json && \
+              jq -e '[.data[].spans[].operationName] | (index("rule structuring") != null) and (index("load context") != null)' traces.json && exit 0
+            sleep 3
+          done
+          cat traces.json; exit 1
+      - name: The metrics are in Prometheus
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "localhost:9090/api/v1/query?query=riskdesk_rule_hits_total" | jq -e '.data.result | map(select(.metric.rule == "structuring")) | length > 0' && exit 0
+            sleep 4
+          done
+          exit 1
+      - if: failure()
+        run: docker compose logs --tail 80

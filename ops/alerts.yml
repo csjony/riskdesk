@@ -1,0 +1,15 @@
+# Example Prometheus alerting rules for the metrics Riskdesk exports.
+groups:
+  - name: riskdesk
+    rules:
+      - alert: ScoringSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(riskdesk_scoring_duration_milliseconds_bucket[5m]))) > 250
+        for: 10m
+        annotations: { summary: "95th percentile scoring time over 250 ms; payments wait on this call" }
+      - alert: ReviewRateJumped
+        expr: sum(rate(riskdesk_transactions_scored_total{decision!="allow"}[1h])) / sum(rate(riskdesk_transactions_scored_total[1h])) > 0.05
+        for: 30m
+        annotations: { summary: "Over 5% of transactions going to review; a rule may be misfiring or an attack is under way" }
+      - alert: RuleSilent
+        expr: sum by (rule) (increase(riskdesk_rule_hits_total[7d])) == 0
+        annotations: { summary: "A rule hasn't fired in a week; check its thresholds or the data feeding it" }

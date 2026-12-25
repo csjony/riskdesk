@@ -1,0 +1,162 @@
+import { readFileSync } from "node:fs";
+import pg from "pg";
+import { GENESIS, seal, type AuditEntry } from "./audit.js";
+import { buildContext, type Alert, type Case, type ProfileChangeKind, type Repo, type Screening } from "./repo.js";
+import type { Customer, Transaction } from "./types.js";
+
+// numeric comes back as a string by default; amounts here fit in a double.
+pg.types.setTypeParser(1700, (v) => Number(v));
+// Dates of birth stay as YYYY-MM-DD, not midnight in the server's zone.
+pg.types.setTypeParser(1082, (v) => v);
+
+type Q = pg.Pool | pg.PoolClient;
+const AUDIT_LOCK = 72_007; // advisory lock key that serialises audit appends
+
+const toTx = (r: Record<string, any>): Transaction => ({
+  id: r.id, customerId: r.customer_id, kind: r.kind, amount: r.amount, currency: r.currency, counterparty: r.counterparty,
+  country: r.country, deviceId: r.device_id, ip: r.ip, status: r.status, createdAt: r.created_at,
+});
+const toCustomer = (r: Record<string, any>): Customer => ({
+  id: r.id, name: r.name, country: r.country, createdAt: r.created_at, riskTier: r.risk_tier, pep: r.pep, ...(r.dob ? { dob: r.dob } : {}),
+});
+const revive = <T>(v: T): T => JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === "string" && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(x) ? new Date(x) : x));
+const toAlert = (r: Record<string, any>): Alert => ({
+  id: r.id, transactionId: r.transaction_id, customerId: r.customer_id, score: r.score, decision: r.decision, hits: r.hits,
+  status: r.status, caseId: r.case_id, createdAt: r.created_at,
+});
+const toCase = (r: Record<string, any>): Case => ({
+  id: r.id, customerId: r.customer_id, alertIds: r.alert_ids, status: r.status, priority: r.priority, assignee: r.assignee,
+  openedAt: r.opened_at, dueAt: r.due_at, proposed: revive(r.proposed), closed: revive(r.closed), notes: revive(r.notes),
+});
+const toScreening = (r: Record<string, any>): Screening => ({
+  id: r.id, customerId: r.customer_id, at: r.at, matches: r.matches, status: r.status, reviewedBy: r.reviewed_by,
+});
+const toAudit = (r: Record<string, any>): AuditEntry => ({
+  seq: Number(r.seq), at: r.at.toISOString(), actor: r.actor, action: r.action, entity: r.entity, entityId: r.entity_id,
+  data: r.data, prevHash: r.prev_hash, hash: r.hash,
+});
+
+export async function migrate(pool: pg.Pool, file = new URL("../migrations/001_init.sql", import.meta.url)) {
+  await pool.query(readFileSync(file, "utf8"));
+}
+
+export class PgRepo implements Repo {
+  constructor(private db: Q, private pool?: pg.Pool) {}
+
+  static fromPool(pool: pg.Pool) { return new PgRepo(pool, pool); }
+
+  async tx<T>(fn: (r: Repo) => Promise<T>): Promise<T> {
+    if (!this.pool) return fn(this); // already inside a transaction
+    const client = await this.pool.connect();
+    try {
+      await client.query("begin");
+      const out = await fn(new PgRepo(client));
+      await client.query("commit");
+      return out;
+    } catch (e) {
+      await client.query("rollback");
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async upsertCustomer(c: Customer) {
+    await this.db.query(
+      `insert into customers (id, name, country, dob, created_at, risk_tier, pep) values ($1,$2,$3,$4,$5,$6,$7)
+       on conflict (id) do update set name=excluded.name, country=excluded.country, dob=excluded.dob, risk_tier=excluded.risk_tier, pep=excluded.pep`,
+      [c.id, c.name, c.country, c.dob ?? null, c.createdAt, c.riskTier, c.pep]);
+  }
+  async getCustomer(id: string) {
+    const { rows } = await this.db.query("select * from customers where id=$1", [id]);
+    return rows[0] ? toCustomer(rows[0]) : null;
+  }
+  async listCustomers() { return (await this.db.query("select * from customers order by id")).rows.map(toCustomer); }
+  async addProfileChange(customerId: string, kind: ProfileChangeKind, at: Date) {
+    await this.db.query("insert into profile_changes (customer_id, kind, at) values ($1,$2,$3)", [customerId, kind, at]);
+  }
+  async insertTransaction(t: Transaction) {
+    await this.db.query(
+      `insert into transactions (id, customer_id, kind, amount, currency, counterparty, country, device_id, ip, status, created_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [t.id, t.customerId, t.kind, t.amount, t.currency, t.counterparty, t.country, t.deviceId, t.ip, t.status, t.createdAt]);
+  }
+  async getTransactions(ids: string[]) {
+    return (await this.db.query("select * from transactions where id = any($1) order by created_at", [ids])).rows.map(toTx);
+  }
+
+  /** Loads only what the rules need, with the three indexed queries, then builds the context. */
+  async context(t: Transaction, customer: Customer) {
+    // One connection runs one query at a time, so these go in sequence.
+    const hist = await this.db.query(`select * from transactions where customer_id=$1 and created_at <= $2 and created_at > $2 - interval '90 days' and id <> $3`, [t.customerId, t.createdAt, t.id]);
+    const dev = t.deviceId ? await this.db.query(`select * from transactions where device_id=$1 and created_at <= $2 and id <> $3`, [t.deviceId, t.createdAt, t.id]) : { rows: [] };
+    const fan = t.counterparty ? await this.db.query(`select * from transactions where counterparty=$1 and kind in ('transfer_out','withdrawal') and created_at <= $2 and created_at > $2 - interval '1 day' and id <> $3`, [t.counterparty, t.createdAt, t.id]) : { rows: [] };
+    const prof = await this.db.query(`select kind, at from profile_changes where customer_id=$1 and at <= $2 order by at desc limit 1`, [t.customerId, t.createdAt]);
+    const seen = new Map<string, Transaction>();
+    for (const r of [...hist.rows, ...dev.rows, ...fan.rows]) seen.set(r.id, toTx(r));
+    return buildContext(t, customer, [...seen.values()], prof.rows.map((r) => ({ kind: r.kind, at: r.at })));
+  }
+
+  async insertAlert(a: Alert) {
+    await this.db.query(
+      `insert into alerts (id, transaction_id, customer_id, score, decision, hits, status, case_id, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [a.id, a.transactionId, a.customerId, a.score, a.decision, JSON.stringify(a.hits), a.status, a.caseId, a.createdAt]);
+  }
+  async updateAlert(id: string, p: Partial<Pick<Alert, "status" | "caseId">>) {
+    await this.db.query("update alerts set status=coalesce($2, status), case_id=coalesce($3, case_id) where id=$1", [id, p.status ?? null, p.caseId ?? null]);
+  }
+  async getAlert(id: string) {
+    const { rows } = await this.db.query("select * from alerts where id=$1", [id]);
+    return rows[0] ? toAlert(rows[0]) : null;
+  }
+  async listAlerts(f: { status?: Alert["status"]; customerId?: string } = {}) {
+    const { rows } = await this.db.query(
+      `select * from alerts where ($1::text is null or status=$1) and ($2::text is null or customer_id=$2) order by score desc, created_at desc limit 500`,
+      [f.status ?? null, f.customerId ?? null]);
+    return rows.map(toAlert);
+  }
+  async saveCase(c: Case) {
+    await this.db.query(
+      `insert into cases (id, customer_id, alert_ids, status, priority, assignee, opened_at, due_at, proposed, closed, notes)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       on conflict (id) do update set status=excluded.status, assignee=excluded.assignee, proposed=excluded.proposed, closed=excluded.closed, notes=excluded.notes`,
+      [c.id, c.customerId, c.alertIds, c.status, c.priority, c.assignee, c.openedAt, c.dueAt,
+        c.proposed && JSON.stringify(c.proposed), c.closed && JSON.stringify(c.closed), JSON.stringify(c.notes)]);
+  }
+  async getCase(id: string) {
+    const { rows } = await this.db.query("select * from cases where id=$1", [id]);
+    return rows[0] ? toCase(rows[0]) : null;
+  }
+  async listCases(f: { status?: Case["status"] } = {}) {
+    return (await this.db.query("select * from cases where ($1::text is null or status=$1) order by due_at", [f.status ?? null])).rows.map(toCase);
+  }
+  async saveScreening(s: Screening) {
+    await this.db.query(
+      `insert into screenings (id, customer_id, at, matches, status, reviewed_by) values ($1,$2,$3,$4,$5,$6)
+       on conflict (id) do update set status=excluded.status, reviewed_by=excluded.reviewed_by`,
+      [s.id, s.customerId, s.at, JSON.stringify(s.matches), s.status, s.reviewedBy]);
+  }
+  async listScreenings(customerId?: string) {
+    return (await this.db.query("select * from screenings where ($1::text is null or customer_id=$1) order by at desc", [customerId ?? null])).rows.map(toScreening);
+  }
+  async getScreening(id: string) {
+    const { rows } = await this.db.query("select * from screenings where id=$1", [id]);
+    return rows[0] ? toScreening(rows[0]) : null;
+  }
+  async appendAudit(e: Omit<AuditEntry, "seq" | "prevHash" | "hash">) {
+    // The lock is held to the end of the surrounding transaction, so two appends can't
+    // both chain to the same previous entry.
+    await this.db.query("select pg_advisory_xact_lock($1)", [AUDIT_LOCK]);
+    const { rows } = await this.db.query("select seq, hash from audit_log order by seq desc limit 1");
+    const entry = seal({ ...e, seq: rows[0] ? Number(rows[0].seq) + 1 : 1, prevHash: rows[0]?.hash ?? GENESIS });
+    await this.db.query(
+      "insert into audit_log (seq, at, actor, action, entity, entity_id, data, prev_hash, hash) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [entry.seq, entry.at, entry.actor, entry.action, entry.entity, entry.entityId, JSON.stringify(entry.data), entry.prevHash, entry.hash]);
+    return entry;
+  }
+  async auditLog(f: { entity?: string; entityId?: string } = {}) {
+    const { rows } = await this.db.query(
+      "select * from audit_log where ($1::text is null or entity=$1) and ($2::text is null or entity_id=$2) order by seq", [f.entity ?? null, f.entityId ?? null]);
+    return rows.map(toAudit);
+  }
+}
