@@ -2,7 +2,8 @@
 // fraud and money-laundering patterns planted in ordinary activity, run through the real
 // rules and workflow, with every span recorded. Run: npm run demo -- ../web/public/demo.json
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { context, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
@@ -206,6 +207,7 @@ const out = {
   watchlist: list.entries,
 };
 const file = process.argv[2] ?? "demo.json";
+mkdirSync(dirname(file), { recursive: true });
 writeFileSync(file, JSON.stringify(out));
 const a = out.alerts;
 console.log(`${out.transactions.length} transactions, ${a.length} alerts (${a.filter((x) => x.decision === "block").length} block), ${out.cases.length} cases, ` +
