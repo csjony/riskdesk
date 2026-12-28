@@ -9,6 +9,12 @@ import { App } from "../src/App";
 import { demoBackend } from "../src/backend";
 
 const json = readFileSync(`${process.cwd()}/public/demo.json`, "utf8");
+// Ids come from the demo data, so the tests don't break when the demo's story changes.
+type Row = { id: string; status: string; score: number; hits: { ruleId: string }[] };
+const data = JSON.parse(json) as { cases: Row[]; alerts: Row[] };
+const pendingCase = data.cases.find((c) => c.status === "pending_approval")!.id;
+const openAlert = data.alerts.filter((a) => a.status === "open").sort((a, b) => b.score - a.score)[0]!.id;
+const takeoverAlert = data.alerts.find((a) => a.hits.some((h) => h.ruleId === "account_takeover"))!.id;
 beforeEach(() => {
   globalThis.fetch = (async () => new Response(json)) as typeof fetch;
   location.hash = "";
@@ -30,7 +36,7 @@ it("an analyst can't approve a closure, a lead can", async () => {
   const user = userEvent.setup();
   await mount();
   await go("#/cases");
-  await user.click(await screen.findByText("CASE-0105"));
+  await user.click(await screen.findByText(pendingCase));
   await screen.findByText("Waiting for approval", { selector: "h2" });
   expect(screen.getByText(/A lead approves closures/)).toBeTruthy();
 
@@ -46,7 +52,7 @@ it("an analyst can't approve a closure, a lead can", async () => {
 it("opens a case from the queue, and catches a changed audit entry", async () => {
   const user = userEvent.setup();
   await mount();
-  const box = await screen.findByLabelText("Select AL-0089");
+  const box = await screen.findByLabelText(`Select ${openAlert}`);
   await user.click(box);
   await user.click(screen.getByText(/Open case from 1/));
   await screen.findByText("Propose an outcome");
@@ -80,7 +86,7 @@ it("renders the rules, the telemetry and an alert's trace", async () => {
   expect(await screen.findByText("Deposits kept under the reporting threshold")).toBeTruthy();
   await go("#/telemetry");
   expect(await screen.findByText("transactions scored")).toBeTruthy();
-  await go("#/alert/AL-0093");
+  await go(`#/alert/${takeoverAlert}`);
   expect(await screen.findByText("How it was scored", { exact: false })).toBeTruthy();
   expect(screen.getByText("rule account_takeover")).toBeTruthy();
 });
