@@ -42,7 +42,7 @@ describe("account takeover", () => {
 
 it("card testing needs both many small charges and declines", () => {
   const charges = [1, 2, 3, 4].map((i) => tx("card_charge", 1.5, min(-i), { status: i % 2 ? "declined" : "completed" }));
-  expect(rule("card_testing").evaluate(ctx(tx("card_charge", 2, T0, { status: "declined" }), charges))?.details).toEqual({ charges: 5, declined: 3 });
+  expect(rule("card_testing").evaluate(ctx(tx("card_charge", 2, T0, { status: "declined" }), charges))?.details).toEqual({ charges: 5, declined: 3, minutes: 4 });
   expect(rule("card_testing").evaluate(ctx(tx("card_charge", 2, T0), charges.map((c) => ({ ...c, status: "completed" as const }))))).toBeNull();
 });
 

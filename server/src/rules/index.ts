@@ -161,7 +161,13 @@ export const RULES: Rule[] = [
       const group = [...within(ctx, 15 * MIN).filter(small), ctx.tx];
       const declined = group.filter((t) => t.status === "declined").length;
       if (group.length < 5 || declined < 3) return null;
-      return { reason: `${group.length} card charges under 5.00 in fifteen minutes, ${declined} declined.`, transactionIds: group.map((t) => t.id), details: { charges: group.length, declined } };
+      const times = group.map((t) => t.createdAt.getTime());
+      const span = Math.max(1, Math.round((Math.max(...times) - Math.min(...times)) / MIN));
+      return {
+        reason: `${group.length} card charges under ${money(5, ctx.tx.currency)} within ${span} minute${span === 1 ? "" : "s"}, ${declined} declined.`,
+        transactionIds: group.map((t) => t.id),
+        details: { charges: group.length, declined, minutes: span },
+      };
     },
   },
   {

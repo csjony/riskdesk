@@ -73,20 +73,24 @@ const t = (c: Customer, kind: TxKind, amount: number, when: Date, extra: Partial
   return x;
 };
 
-// Ordinary activity: salary in, card spending, rent and a few transfers to the same payees.
+// Ordinary activity: salary in, card spending, rent and a few transfers to the same payees,
+// only from the day each customer joined (the random draws still happen, so the story stays the same).
+const ordinary = (c: Customer, kind: TxKind, amount: number, when: Date, extra: Partial<Transaction> = {}) => {
+  if (when >= c.createdAt) t(c, kind, amount, when, extra);
+};
 for (const c of customers) {
   if (c === dormant || c === kestrel) continue;
   const salary = between(2_200, 5_800);
   const payees = [`ACC-${c.id}-rent`, `ACC-${c.id}-p1`, `ACC-${c.id}-p2`];
   for (const month of [8, 9, 10, 11]) {
     const day = month === 11 ? 1 : 28;
-    t(c, "deposit", salary, new Date(Date.UTC(2026, month === 11 ? 11 : month, day, 7)), { counterparty: "EMPLOYER" });
-    t(c, "transfer_out", salary * 0.32, new Date(Date.UTC(2026, month === 11 ? 11 : month, day + (month === 11 ? 1 : 0), 9)), { counterparty: payees[0]! });
+    ordinary(c, "deposit", salary, new Date(Date.UTC(2026, month === 11 ? 11 : month, day, 7)), { counterparty: "EMPLOYER" });
+    ordinary(c, "transfer_out", salary * 0.32, new Date(Date.UTC(2026, month === 11 ? 11 : month, day + (month === 11 ? 1 : 0), 9)), { counterparty: payees[0]! });
   }
   for (let d = 1; d <= 14; d++) {
     const n = Math.floor(between(0, 3));
-    for (let k = 0; k < n; k++) t(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
-    if (rnd() < 0.12) t(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: pick(payees.slice(1)) });
+    for (let k = 0; k < n; k++) ordinary(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
+    if (rnd() < 0.12) ordinary(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: pick(payees.slice(1)) });
   }
 }
 for (const m of [9, 10]) t(kestrel, "deposit", between(30_000, 60_000), new Date(Date.UTC(2026, m, 5, 10)), { counterparty: "CLIENT-SHIPPING" });
@@ -197,7 +201,7 @@ step(at(10, 8), () => svc.propose(C.I!.id, maya, "fraud_confirmed", "Customer co
 step(at(10, 9), () => svc.decide(C.I!.id, sam, true));
 
 open("K", at(11, 8), cardTester, dev);
-step(at(11, 8, 30), () => svc.addNote(C.K!.id, dev, "Seven charges to a donation page within seven minutes, five declined. Classic card testing on a two-day-old account."));
+step(at(11, 8, 30), () => svc.addNote(C.K!.id, dev, "Seven charges to a donation page within six minutes, five declined. Classic card testing on a two-day-old account."));
 step(at(11, 9), () => svc.propose(C.K!.id, dev, "fraud_confirmed", "Card testing pattern; close the account and report the cards."));
 
 open("D", at(14, 8), dormant, maya);
