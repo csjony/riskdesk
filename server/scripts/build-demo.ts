@@ -13,6 +13,7 @@ import { RULES } from "../src/rules/index.js";
 import type { ListEntry } from "../src/screening.js";
 import { Service, type Actor } from "../src/service.js";
 import type { Customer, Transaction, TxKind } from "../src/types.js";
+import type { Case } from "../src/repo.js";
 
 const exporter = new InMemorySpanExporter();
 const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
@@ -126,13 +127,18 @@ const svc = new Service(repo, { now: () => clock, id: (p) => `${p}-${String(++id
 for (const c of customers) await repo.upsertCustomer(c);
 await repo.addProfileChange(ines.id, ato.kind, ato.at);
 
+// Everything below happens on one timeline, so the audit log is in time order the way a real one would be:
+// screening at onboarding, every transaction as it arrives, and the team working cases in between.
+const timeline: { at: Date; run: () => Promise<unknown> }[] = [];
+const on = (when: Date, run: () => Promise<unknown>) => timeline.push({ at: when, run: async () => { clock = when; await run(); } });
+
 // Screening at onboarding (dated to the customer's creation, or Dec 1 for older customers).
-for (const c of customers) await svc.screenCustomer(c, "system", c.createdAt > START ? c.createdAt : START);
+for (const c of customers) { const when = c.createdAt > START ? c.createdAt : START; on(when, () => svc.screenCustomer(c, "system", when)); }
 
 const traces: Record<string, unknown[]> = {};
 const latencies: number[] = [];
-for (const x of txs) {
-  if (x.createdAt < START) { await repo.insertTransaction(x); continue; } // history before the window
+for (const x of txs) if (x.createdAt < START) await repo.insertTransaction(x); // history before the window
+for (const x of txs.filter((t) => t.createdAt >= START)) on(x.createdAt, async () => {
   exporter.reset();
   const r = await svc.ingest(x);
   await provider.forceFlush();
@@ -161,48 +167,54 @@ for (const x of txs) {
     place(null, 0);
     traces[r.alertId] = list.sort((a, b) => a.startMs - b.startMs);
   }
-}
+});
 
 // A team working the queue.
 const maya: Actor = { name: "Maya Okafor", role: "analyst" };
 const dev: Actor = { name: "Dev Ahn", role: "analyst" };
 const ola: Actor = { name: "Ola Berg", role: "lead" };
 const sam: Actor = { name: "Sam Reyes", role: "lead" };
-const alerts = await repo.listAlerts();
-const alertOf = (c: Customer, rule?: string) => alerts.filter((a) => a.customerId === c.id && (!rule || a.hits.some((h) => h.ruleId === rule)));
-const step = async (when: Date, fn: () => Promise<unknown>) => { clock = when; await fn(); };
+const alertIds = async (c: Customer) => (await repo.listAlerts({ customerId: c.id })).map((a) => a.id);
+const C: Record<string, Case> = {};
+const open = (key: string, when: Date, c: Customer, by: Actor) => on(when, async () => { C[key] = await svc.openCase(await alertIds(c), by); });
+const step = (when: Date, fn: () => Promise<unknown>) => on(when, fn);
 
-const caseT = await (async () => { clock = at(5, 9); return svc.openCase(alertOf(tomas).map((a) => a.id), maya); })();
-await step(at(5, 9, 40), () => svc.addNote(caseT.id, maya, "Four cash deposits at two branches in two days, 38,750 in all. No business on file that takes cash."));
-await step(at(5, 11), () => svc.propose(caseT.id, maya, "report_filed", "Deposits sit just under the threshold, a structuring pattern; suspicious activity report drafted."));
-await step(at(5, 14), () => svc.decide(caseT.id, ola, false, "Add the branch CCTV request reference before we file."));
-await step(at(6, 10), () => svc.addNote(caseT.id, maya, "CCTV requested from both branches, reference added to the file."));
-await step(at(6, 10, 20), () => svc.propose(caseT.id, maya, "report_filed", "Structuring pattern with branch evidence requested; report filed."));
-await step(at(6, 15), () => svc.decide(caseT.id, ola, true));
+open("T", at(5, 9), tomas, maya);
+step(at(5, 9, 40), () => svc.addNote(C.T!.id, maya, "Four cash deposits at two branches in two days, 38,750 in all. No business on file that takes cash."));
+step(at(5, 11), () => svc.propose(C.T!.id, maya, "report_filed", "Deposits sit just under the threshold, a structuring pattern; suspicious activity report drafted."));
+step(at(5, 14), () => svc.decide(C.T!.id, ola, false, "Add the branch CCTV request reference before we file."));
+step(at(6, 10), () => svc.addNote(C.T!.id, maya, "CCTV requested from both branches, reference added to the file."));
+step(at(6, 10, 20), () => svc.propose(C.T!.id, maya, "report_filed", "Structuring pattern with branch evidence requested; report filed."));
+step(at(6, 15), () => svc.decide(C.T!.id, ola, true));
 
-const caseM = await (async () => { clock = at(9, 22); return svc.openCase(alertOf(mule).map((a) => a.id), dev); })();
-await step(at(10, 9), () => svc.addNote(caseM.id, dev, "Account opened Nov 20. Twice now, money from unknown senders left within the hour for accounts abroad."));
-await step(at(10, 9, 30), () => svc.assign(caseM.id, dev, maya.name));
+open("M", at(9, 22), mule, dev);
+step(at(10, 9), () => svc.addNote(C.M!.id, dev, "Account opened Nov 20. Twice now, money from unknown senders left within the hour for accounts abroad."));
+step(at(10, 9, 30), () => svc.assign(C.M!.id, dev, maya.name));
 
-const caseI = await (async () => { clock = at(10, 7); return svc.openCase(alertOf(ines).map((a) => a.id), maya); })();
-await step(at(10, 7, 25), () => svc.addNote(caseI.id, maya, "Called the customer: she didn't reset her password or make the payment. Card blocked, recall requested."));
-await step(at(10, 8), () => svc.propose(caseI.id, maya, "fraud_confirmed", "Customer confirms she didn't make the payment; account takeover."));
-await step(at(10, 9), () => svc.decide(caseI.id, sam, true));
+open("I", at(10, 7), ines, maya);
+step(at(10, 7, 25), () => svc.addNote(C.I!.id, maya, "Called the customer: she didn't reset her password or make the payment. Card blocked, recall requested."));
+step(at(10, 8), () => svc.propose(C.I!.id, maya, "fraud_confirmed", "Customer confirms she didn't make the payment; account takeover."));
+step(at(10, 9), () => svc.decide(C.I!.id, sam, true));
 
-const caseK = await (async () => { clock = at(11, 8); return svc.openCase(alertOf(cardTester).map((a) => a.id), dev); })();
-await step(at(11, 8, 30), () => svc.addNote(caseK.id, dev, "Seven charges to a donation page within seven minutes, five declined. Classic card testing on a two-day-old account."));
-await step(at(11, 9), () => svc.propose(caseK.id, dev, "fraud_confirmed", "Card testing pattern; close the account and report the cards."));
+open("K", at(11, 8), cardTester, dev);
+step(at(11, 8, 30), () => svc.addNote(C.K!.id, dev, "Seven charges to a donation page within seven minutes, five declined. Classic card testing on a two-day-old account."));
+step(at(11, 9), () => svc.propose(C.K!.id, dev, "fraud_confirmed", "Card testing pattern; close the account and report the cards."));
 
-const caseD = await (async () => { clock = at(14, 8); return svc.openCase(alertOf(dormant).map((a) => a.id), maya); })();
-await step(at(14, 9), () => svc.addNote(caseD.id, maya, "Customer sent the car purchase invoice, matches the payee and amount."));
-await step(at(14, 9, 10), () => svc.propose(caseD.id, maya, "false_positive", "Documented car purchase from a dealer."));
-await step(at(14, 10), () => svc.decide(caseD.id, sam, true));
+open("D", at(14, 8), dormant, maya);
+step(at(14, 9), () => svc.addNote(C.D!.id, maya, "Customer sent the car purchase invoice, matches the payee and amount."));
+step(at(14, 9, 10), () => svc.propose(C.D!.id, maya, "false_positive", "Documented car purchase from a dealer."));
+step(at(14, 10), () => svc.decide(C.D!.id, sam, true));
 
 // Screening reviews.
-const screenings = await repo.listScreenings();
-const sOf = (c: Customer) => screenings.find((s) => s.customerId === c.id)!;
-await step(at(2, 10), () => svc.reviewScreening(sOf(camille).id, ola, "confirmed", "Same person as the listed former deputy minister; enhanced due diligence started."));
-await step(at(2, 11), () => svc.reviewScreening(sOf(rafael).id, sam, "dismissed", "Different date of birth (1991 against 1974) and nationality; not the listed person."));
+const sOf = async (c: Customer) => (await repo.listScreenings()).find((x) => x.customerId === c.id)!;
+step(at(2, 10), async () => svc.reviewScreening((await sOf(camille)).id, ola, "confirmed", "Same person as the listed former deputy minister; enhanced due diligence started."));
+step(at(2, 11), async () => svc.reviewScreening((await sOf(rafael)).id, sam, "dismissed", "Different date of birth (1991 against 1974) and nationality; not the listed person."));
+
+// Run it all in time order (a stable sort keeps same-time events in the order they were written).
+timeline.sort((a, b) => a.at.getTime() - b.at.getTime());
+for (const e of timeline) await e.run();
+const auditTimes = repo.audit.map((e) => e.at);
+if (auditTimes.some((t, i) => i > 0 && t < auditTimes[i - 1]!)) throw new Error("audit log out of time order");
 void evgenia; void kestrel;
 
 const out = {
