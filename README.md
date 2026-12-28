@@ -20,7 +20,7 @@
 
 </div>
 
-> Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it. Every customer, transaction and watchlist entry in it is made up, and the thresholds are examples, not compliance advice.
+> Portfolio project, built with AI-assisted engineering.. Every customer, transaction and watchlist entry in it is made up, and the thresholds are examples, not compliance advice.
 
 ![Riskdesk walkthrough: the alert queue, an alert with its reasons and trace, a lead approving a closure, sanctions screening and the audit chain catching a changed entry](docs/walkthrough.gif)
 
