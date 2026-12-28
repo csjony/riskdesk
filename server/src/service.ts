@@ -61,7 +61,19 @@ export class Service {
           scored.add(1, { decision: result.decision });
           for (const h of result.hits) ruleHits.add(1, { rule: h.ruleId });
           let alert: Alert | null = null;
-          if (result.decision !== "allow") {
+          // A burst (six payments in ten minutes, then a seventh) is one piece of activity, so a hit whose
+          // transactions include an open alert's transaction updates that alert instead of raising another.
+          const related = new Set(result.hits.flatMap((h) => h.transactionIds));
+          const same = result.decision === "allow" ? undefined
+            : (await r.listAlerts({ status: "open", customerId: t.customerId })).find((a) => related.has(a.transactionId)
+              && a.hits.map((h) => h.ruleId).sort().join() === result.hits.map((h) => h.ruleId).sort().join());
+          if (same) {
+            const decision = same.decision === "block" || result.decision === "block" ? "block" : "review";
+            await r.extendAlert(same.id, { score: Math.max(same.score, result.score), decision, hits: result.hits });
+            await r.appendAudit({ at: t.createdAt.toISOString(), actor: "system", action: "alert.updated", entity: "alert", entityId: same.id,
+              data: { transactionId: t.id, score: result.score, rules: result.hits.map((h) => h.ruleId) } });
+            alert = { ...same, score: Math.max(same.score, result.score), decision, hits: result.hits };
+          } else if (result.decision !== "allow") {
             alert = { id: this.id("AL"), transactionId: t.id, customerId: t.customerId, score: result.score, decision: result.decision,
               hits: result.hits, status: "open", caseId: null, createdAt: t.createdAt };
             await r.insertAlert(alert);

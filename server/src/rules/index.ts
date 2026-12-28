@@ -12,7 +12,10 @@ export const HIGH_RISK_COUNTRIES = new Set(["KP", "IR", "MM", "SY", "YE", "VE", 
 
 const within = (ctx: Context, ms: number) => ctx.history.filter((t) => ctx.tx.createdAt.getTime() - t.createdAt.getTime() <= ms);
 const outgoing = (t: Transaction) => t.kind === "withdrawal" || t.kind === "transfer_out";
-const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Amounts in a reason carry the transaction's currency, so an analyst never has to guess it.
+const money = (n: number, currency = "EUR") => n.toLocaleString("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryName = (code: string) => { try { return `${(regionNames.of(code) ?? code).replace(/ \(.*\)$/, "")} (${code})`; } catch { return code; } };
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length ? (s[Math.floor((s.length - 1) / 2)]! + s[Math.ceil((s.length - 1) / 2)]!) / 2 : 0;
@@ -33,7 +36,7 @@ export const RULES: Rule[] = [
       if (group.length < 3) return null;
       const total = group.reduce((s, t) => s + t.amount, 0);
       return {
-        reason: `${group.length} deposits just under ${money(REPORTING_THRESHOLD)} in 72 hours, ${money(total)} in all.`,
+        reason: `${group.length} deposits just under ${money(REPORTING_THRESHOLD, ctx.tx.currency)} in 72 hours, ${money(total, ctx.tx.currency)} in all.`,
         transactionIds: group.map((t) => t.id),
         details: { count: group.length, total },
       };
@@ -54,7 +57,7 @@ export const RULES: Rule[] = [
       const outTotal = recent.filter((t) => outgoing(t) && t.status === "completed").reduce((s, t) => s + t.amount, 0) + ctx.tx.amount;
       if (inTotal < 1_000 || outTotal < inTotal * 0.8) return null;
       return {
-        reason: `${money(outTotal)} left the account within two hours of ${money(inTotal)} arriving.`,
+        reason: `${money(outTotal, ctx.tx.currency)} left the account within two hours of ${money(inTotal, ctx.tx.currency)} arriving.`,
         transactionIds: [...inbound.map((t) => t.id), ctx.tx.id],
         details: { inTotal, outTotal, ratio: +(outTotal / inTotal).toFixed(2) },
       };
@@ -92,7 +95,7 @@ export const RULES: Rule[] = [
       const age = ctx.tx.createdAt.getTime() - d.firstSeen.getTime();
       if (age > DAY) return null;
       return {
-        reason: `${money(ctx.tx.amount)} sent from a device first seen ${Math.max(1, Math.round(age / MIN))} minutes earlier.`,
+        reason: `${money(ctx.tx.amount, ctx.tx.currency)} sent from a device first seen ${Math.max(1, Math.round(age / MIN))} minutes earlier.`,
         transactionIds: [ctx.tx.id],
         details: { deviceId: d.deviceId, deviceAgeMinutes: Math.round(age / MIN) },
       };
@@ -111,7 +114,7 @@ export const RULES: Rule[] = [
       if (ctx.tx.createdAt.getTime() - change.at.getTime() > DAY || ctx.knownCounterparties.has(ctx.tx.counterparty)) return null;
       const hours = Math.max(1, Math.round((ctx.tx.createdAt.getTime() - change.at.getTime()) / HOUR));
       return {
-        reason: `${money(ctx.tx.amount)} to a new payee ${hours} hour${hours === 1 ? "" : "s"} after a ${change.kind.replace("_", " ")}.`,
+        reason: `${money(ctx.tx.amount, ctx.tx.currency)} to a new payee ${hours} hour${hours === 1 ? "" : "s"} after a ${change.kind.replace("_", " ")}.`,
         transactionIds: [ctx.tx.id],
         details: { change: change.kind, counterparty: ctx.tx.counterparty },
       };
@@ -126,7 +129,7 @@ export const RULES: Rule[] = [
     score: 30,
     evaluate(ctx) {
       if (!outgoing(ctx.tx) || !ctx.tx.country || !HIGH_RISK_COUNTRIES.has(ctx.tx.country)) return null;
-      return { reason: `${money(ctx.tx.amount)} sent to an account in ${ctx.tx.country}, on the high-risk list.`, transactionIds: [ctx.tx.id], details: { country: ctx.tx.country } };
+      return { reason: `${money(ctx.tx.amount, ctx.tx.currency)} sent to an account in ${countryName(ctx.tx.country)}, on the high-risk list.`, transactionIds: [ctx.tx.id], details: { country: ctx.tx.country } };
     },
   },
   {

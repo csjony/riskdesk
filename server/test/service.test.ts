@@ -54,6 +54,17 @@ describe.each(stores)("workflow on %s", (_name, make) => {
     expect(a).toMatchObject({ id: r.alertId, customerId: "c1", hits: [expect.objectContaining({ ruleId: "structuring" })] });
   });
 
+  it("keeps a burst of payments as one alert that grows, not one alert per payment", async () => {
+    for (let i = 0; i < 5; i++) await svc.ingest(tx("transfer_out", 20, min(-9 + i), { counterparty: `ACC-${i}` }));
+    const first = await svc.ingest(tx("transfer_out", 20, min(-3), { counterparty: "ACC-5" }));
+    const again = await svc.ingest(tx("transfer_out", 20, min(-2), { counterparty: "ACC-6" }));
+    expect(again.alertId).toBe(first.alertId);
+    const open = await repo.listAlerts({ status: "open" });
+    expect(open).toHaveLength(1);
+    expect(open[0]!.hits[0]!.reason).toBe("7 outgoing payments in ten minutes.");
+    expect((await repo.auditLog()).filter((e) => e.action === "alert.updated")).toHaveLength(1);
+  });
+
   it("loads the context from the store, across customers for devices and payees", async () => {
     for (const id of ["c2", "c3", "c4", "c5"]) await repo.upsertCustomer({ ...customer, id });
     for (const [i, id] of ["c2", "c3", "c4", "c5"].entries()) {

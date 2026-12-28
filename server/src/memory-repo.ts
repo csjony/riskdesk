@@ -37,6 +37,10 @@ export class MemoryRepo implements Repo {
     const a = this.alerts.get(id);
     if (a) this.alerts.set(id, { ...a, ...patch });
   }
+  async extendAlert(id: string, patch: Pick<Alert, "score" | "decision" | "hits">) {
+    const a = this.alerts.get(id);
+    if (a) this.alerts.set(id, { ...a, ...clone(patch) });
+  }
   async getAlert(id: string) { return clone(this.alerts.get(id) ?? null); }
   async listAlerts(f: { status?: Alert["status"]; customerId?: string } = {}) {
     return [...this.alerts.values()]

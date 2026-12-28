@@ -11,6 +11,8 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
   const [people, setPeople] = useState<Map<string, Customer>>(new Map());
   const [tab, setTab] = useState<"open" | "in_case" | "closed">("open");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [intro, setIntro] = useState(() => b.mode === "demo" && localStorage.getItem("riskdesk.intro") !== "hidden");
+  const hideIntro = () => { localStorage.setItem("riskdesk.intro", "hidden"); setIntro(false); };
   useEffect(() => { b.alerts().then(setAlerts); b.customers().then(setPeople); }, [b, version]);
   if (!alerts) return null;
   const shown = alerts.filter((a) => a.status === tab);
@@ -34,6 +36,18 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
         <h1>Alert queue</h1>
         <p>Transactions the rules scored at 40 or more, highest score first. Pick alerts for one customer to open a case.</p>
       </div>
+      {intro && (
+        <section className="intro" aria-label="About this demo">
+          <button className="close" onClick={hideIntro} aria-label="Hide this introduction">×</button>
+          <h2>The console a fraud and anti-money-laundering team works in</h2>
+          <p>A payments system sends every transaction to Riskdesk and gets back allow, review or block. What scores 40 or more lands here, with the reason in plain words. Three things to try:</p>
+          <ol>
+            <li><b>Open the top alert</b> to see each rule that fired, the transactions behind it and the trace of the scoring.</li>
+            <li><b>Tick alerts and open a case</b>, propose a closure, then switch "Acting as" to a lead: the same person can't approve their own closure.</li>
+            <li><b>Open the audit log</b>, check the chain, then change an entry: the check shows exactly where it was altered.</li>
+          </ol>
+        </section>
+      )}
       <div className="tabs" role="tablist">
         {(["open", "in_case", "closed"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setPicked(new Set()); }}>
@@ -48,7 +62,7 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
         )}
       </div>
       {!shown.length ? <Empty>Nothing here.</Empty> : (
-        <table className="grid">
+        <table className="grid queue">
           <thead><tr>{tab === "open" && <th aria-label="Select" />}<th>Score</th><th>Customer</th><th>Why</th><th>Decision</th><th>Raised</th></tr></thead>
           <tbody>
             {shown.map((a) => {
@@ -56,11 +70,11 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
               return (
                 <tr key={a.id} onClick={() => go(`/alert/${a.id}`)} className="link">
                   {tab === "open" && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${a.id}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /></td>}
-                  <td><Score v={a.score} /></td>
-                  <td><b>{c?.name ?? a.customerId}</b><small>{a.customerId}{c?.riskTier === "high" ? " · high-risk customer" : ""}</small></td>
+                  <td className="sc"><Score v={a.score} /></td>
+                  <td className="who"><b>{c?.name ?? a.customerId}</b><small>{a.customerId}{c?.riskTier === "high" ? " · high-risk customer" : ""}</small></td>
                   <td className="why">{a.hits.map((h) => <span key={h.ruleId}>{h.reason}</span>)}</td>
-                  <td><Decision d={a.decision} /></td>
-                  <td><span title={when(a.createdAt)}>{ago(a.createdAt, b.asOf)}</span>{a.caseId && <small>{a.caseId}</small>}</td>
+                  <td className="dec"><Decision d={a.decision} /></td>
+                  <td className="when"><span title={when(a.createdAt)}>{ago(a.createdAt, b.asOf)}</span>{a.caseId && <small>{a.caseId}</small>}</td>
                 </tr>
               );
             })}

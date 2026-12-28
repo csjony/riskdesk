@@ -105,6 +105,9 @@ export class PgRepo implements Repo {
   async updateAlert(id: string, p: Partial<Pick<Alert, "status" | "caseId">>) {
     await this.db.query("update alerts set status=coalesce($2, status), case_id=coalesce($3, case_id) where id=$1", [id, p.status ?? null, p.caseId ?? null]);
   }
+  async extendAlert(id: string, p: Pick<Alert, "score" | "decision" | "hits">) {
+    await this.db.query("update alerts set score=$2, decision=$3, hits=$4 where id=$1 and status='open'", [id, p.score, p.decision, JSON.stringify(p.hits)]);
+  }
   async getAlert(id: string) {
     const { rows } = await this.db.query("select * from alerts where id=$1", [id]);
     return rows[0] ? toAlert(rows[0]) : null;

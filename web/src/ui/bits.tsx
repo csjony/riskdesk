@@ -11,13 +11,21 @@ export const Empty = ({ children }: { children: ReactNode }) => <p className="em
 
 /** A trace as a waterfall: each span a bar, indented under its parent. */
 export function Waterfall({ spans }: { spans: Span[] }) {
+  // Parents before their children, siblings in the order they started.
+  const ids = new Set(spans.map((s) => s.spanId));
+  const kids = new Map<string | null, Span[]>();
+  for (const s of spans) { const p = s.parentId && ids.has(s.parentId) ? s.parentId : null; kids.set(p, [...(kids.get(p) ?? []), s]); }
   const depth = new Map<string, number>();
-  for (const s of spans) depth.set(s.spanId, s.parentId && depth.has(s.parentId) ? depth.get(s.parentId)! + 1 : 0);
+  const ordered: Span[] = [];
+  const walk = (p: string | null, d: number) => {
+    for (const s of [...(kids.get(p) ?? [])].sort((a, b) => a.startMs - b.startMs)) { depth.set(s.spanId, d); ordered.push(s); walk(s.spanId, d + 1); }
+  };
+  walk(null, 0);
   const total = Math.max(...spans.map((s) => s.startMs + s.durationMs), 0.001);
   return (
     <div className="waterfall">
       <div className="wf-head"><span>Span</span><span>{total.toFixed(2)} ms in all</span></div>
-      {spans.map((s) => {
+      {ordered.map((s) => {
         const hit = s.attributes["rule.hit"] === true;
         return (
           <div className={`wf-row ${hit ? "hit" : ""}`} key={s.spanId} title={Object.entries(s.attributes).map(([k, v]) => `${k}: ${v}`).join("\n")}>

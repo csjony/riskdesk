@@ -9,7 +9,7 @@ describe("structuring", () => {
   it("flags the third deposit just under the threshold within 72 hours", () => {
     const h = [tx("deposit", 9_500, min(-3000)), tx("deposit", 9_800, min(-1500))];
     const hit = rule("structuring").evaluate(ctx(tx("deposit", 9_900, T0), h));
-    expect(hit?.reason).toBe("3 deposits just under 10,000.00 in 72 hours, 29,200.00 in all.");
+    expect(hit?.reason).toBe("3 deposits just under €10,000.00 in 72 hours, €29,200.00 in all.");
     expect(hit?.transactionIds).toHaveLength(3);
   });
   it("ignores deposits spread over more than 72 hours or over the threshold", () => {
@@ -32,7 +32,7 @@ describe("account takeover", () => {
   it("flags a payment to a new payee within a day of a password reset", () => {
     const t = tx("transfer_out", 1_800, T0, { counterparty: "ACC-NEW" });
     const hit = rule("account_takeover").evaluate(ctx(t, [tx("transfer_out", 50, min(-9000), { counterparty: "ACC-OLD" })], { lastProfileChange: { kind: "password_reset", at: min(-180) } }));
-    expect(hit?.reason).toBe("1,800.00 to a new payee 3 hours after a password reset.");
+    expect(hit?.reason).toBe("€1,800.00 to a new payee 3 hours after a password reset.");
   });
   it("doesn't flag a known payee", () => {
     const t = tx("transfer_out", 1_800, T0, { counterparty: "ACC-OLD" });

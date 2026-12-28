@@ -58,6 +58,8 @@ export interface Repo {
   context(t: Transaction, customer: Customer): Promise<Context>;
   insertAlert(a: Alert): Promise<void>;
   updateAlert(id: string, patch: Partial<Pick<Alert, "status" | "caseId">>): Promise<void>;
+  /** Fold later hits from the same activity into an open alert. */
+  extendAlert(id: string, patch: Pick<Alert, "score" | "decision" | "hits">): Promise<void>;
   getAlert(id: string): Promise<Alert | null>;
   listAlerts(filter?: { status?: AlertStatus; customerId?: string }): Promise<Alert[]>;
   saveCase(c: Case): Promise<void>;

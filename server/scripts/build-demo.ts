@@ -141,11 +141,25 @@ for (const x of txs) {
   if (r.alertId) {
     const spans = exporter.getFinishedSpans();
     const t0 = Math.min(...spans.map((s) => s.startTime[0] * 1e3 + s.startTime[1] / 1e6));
-    traces[r.alertId] = spans.map((s) => ({
+    const list = spans.map((s) => ({
       name: s.name, spanId: s.spanContext().spanId, parentId: s.parentSpanContext?.spanId ?? null, traceId: s.spanContext().traceId,
       startMs: +(s.startTime[0] * 1e3 + s.startTime[1] / 1e6 - t0).toFixed(3), durationMs: +(s.duration[0] * 1e3 + s.duration[1] / 1e6).toFixed(3),
       attributes: s.attributes, error: s.status.code === 2,
-    })).sort((a, b) => a.startMs - b.startMs);
+    }));
+    // The clock's start times are coarser than the durations, and everything in a scoring runs one step after
+    // another, so each span is placed where the sibling before it ended (the first one where its parent starts).
+    const byParent = new Map<string | null, typeof list>();
+    for (const s of list) byParent.set(s.parentId, [...(byParent.get(s.parentId) ?? []), s]);
+    const place = (parent: string | null, from: number) => {
+      let at = from;
+      for (const s of (byParent.get(parent) ?? []).sort((a, b) => a.startMs - b.startMs)) {
+        s.startMs = +at.toFixed(3);
+        at = s.startMs + s.durationMs;
+        place(s.spanId, s.startMs);
+      }
+    };
+    place(null, 0);
+    traces[r.alertId] = list.sort((a, b) => a.startMs - b.startMs);
   }
 }
 
