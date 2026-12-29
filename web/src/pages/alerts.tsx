@@ -203,7 +203,7 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
       <section className="decide" aria-label="Decision">
         <Score v={a.score} />
         <div className="decide-text">
-          <b>{a.status === "open" ? (a.decision === "block" ? "The payment is held until a case decides it. Open one to work it." : "The payment went through. Open a case if the evidence warrants one.") : a.status === "in_case" ? `Being worked in ${a.caseId}.` : "Closed."}</b>
+          <b>{a.status === "open" ? (a.decision === "block" ? "The payment is held until a case decides it. Open one to work it." : "The payment went through. Open a case if the evidence warrants one.") : a.status === "in_case" ? `Being worked in ${a.caseId}.` : `Closed${a.caseId ? ` in ${a.caseId}` : ""}.`}</b>
           <div className="stack-bar" role="img" aria-label={`Score ${a.score}: ${parts.map((p) => `${p.label} ${p.v}`).join(", ")}; 40 sends it to review`}>
             {parts.map((p) => <span key={p.label} className={`seg ${p.sev}`} style={{ width: `${p.v}%` }} title={`${p.label} +${p.v}`} />)}
             <i style={{ left: "40%" }} />
