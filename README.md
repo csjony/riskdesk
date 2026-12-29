@@ -26,7 +26,7 @@
 
 A payments system calls Riskdesk for every transaction and gets back allow, review or block within milliseconds. Each rule looks for one known pattern (structuring, mule accounts, account takeover, card testing, shared devices) and explains a hit in a sentence an analyst can act on. Analysts group alerts into cases, a different lead has to approve every closure, and each step goes into an append-only log where every entry carries the hash of the one before it.
 
-The [demo console](https://csjony.github.io/riskdesk/) runs the real rules and workflow in your browser on two weeks of made-up activity for 85 customers, with nine fraud and laundering patterns planted in ordinary spending. Switch between analysts and leads at the top to see what each may do.
+The [demo console](https://csjony.github.io/riskdesk/) runs the real rules and workflow in your browser on four weeks of made-up activity for 95 customers, with eighteen fraud and laundering patterns planted in ordinary spending. Switch between analysts and leads at the top to see what each may do.
 
 ## For reviewers
 

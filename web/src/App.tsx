@@ -88,9 +88,9 @@ export function App({ backend: b }: { backend: Backend }) {
       </aside>
       <div className="main">
         <header className="top">
-          <span className="product">Riskdesk<span>fraud and AML review</span></span>
+          <span className="product"><Icon n="shield-alert" sm />Riskdesk<span>fraud and AML review</span></span>
           <span className="spacer" />
-          {counts.approvals > 0 && <a className="side-note" href="#/cases"><Icon n="clock" sm />{counts.approvals} closure{counts.approvals > 1 ? "s" : ""} waiting for a lead</a>}
+          {counts.approvals > 0 && <a className="side-note" href="#/cases" aria-label={`${counts.approvals} closure${counts.approvals > 1 ? "s" : ""} waiting for a lead`}><Icon n="clock" sm />{counts.approvals}<span className="long"> closure{counts.approvals > 1 ? "s" : ""} waiting for a lead</span></a>}
           <span className="pill demo" title="Changes aren't saved">{b.mode === "demo" ? "Demo in your browser" : "Live"}</span>
           <label className="acting">
             <Icon n="user-round" sm /><span className="vh">Acting as</span>

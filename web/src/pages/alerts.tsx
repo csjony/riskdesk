@@ -7,6 +7,13 @@ import { ago, KIND, money, when } from "../format";
 import { Card, Decision, Empty, Icon, Score, Status, Waterfall } from "../ui/bits";
 import type { Case } from "@core/repo.js";
 
+// Severity in words and shape as well as colour: blocked or 70+ is high, 50+ medium, the rest low.
+export const severity = (a: Alert) => (a.decision === "block" || a.score >= 70 ? "high" : a.score >= 50 ? "medium" : "low");
+export const SevBadge = ({ a }: { a: Alert }) => {
+  const s = severity(a);
+  return <span className={`sevbadge ${s}`}><Icon n={s === "high" ? "triangle-alert" : s === "medium" ? "circle-alert" : "info"} sm />{s === "high" ? "High" : s === "medium" ? "Medium" : "Low"}</span>;
+};
+
 export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [people, setPeople] = useState<Map<string, Customer>>(new Map());
@@ -14,90 +21,147 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
   const [matches, setMatches] = useState(0);
   const [tab, setTab] = useState<"open" | "in_case" | "closed">("open");
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sel, setSel] = useState<string | null>(null);
+  const [detail, setDetail] = useState<{ alert: Alert; transactions: Transaction[] } | null>(null);
   const [intro, setIntro] = useState(() => b.mode === "demo" && localStorage.getItem("riskdesk.intro") !== "hidden");
   const hideIntro = () => { localStorage.setItem("riskdesk.intro", "hidden"); setIntro(false); };
-  useEffect(() => { b.alerts().then(setAlerts); b.customers().then(setPeople); b.cases().then(setCases); b.screenings().then((x) => setMatches(x.filter((m) => m.status === "potential_match").length)); }, [b, version]);
+  useEffect(() => {
+    b.alerts().then(setAlerts); b.customers().then(setPeople); b.cases().then(setCases);
+    b.screenings().then((x) => setMatches(x.filter((m) => m.status === "potential_match").length));
+  }, [b, version]);
+  const shown = (alerts ?? []).filter((a) => a.status === tab);
+  const current = sel && shown.some((a) => a.id === sel) ? sel : shown[0]?.id ?? null;
+  useEffect(() => {
+    if (!current) { setDetail(null); return; }
+    b.alert(current).then((d) => setDetail(d ? { alert: d.alert, transactions: d.transactions } : null));
+  }, [b, current, version]);
   if (!alerts) return null;
-  const shown = alerts.filter((a) => a.status === tab);
   const pickedAlerts = alerts.filter((a) => picked.has(a.id));
   const oneCustomer = new Set(pickedAlerts.map((a) => a.customerId)).size === 1;
-
   const openAlerts = alerts.filter((a) => a.status === "open");
   const activeCases = cases.filter((c) => c.status !== "closed");
   const overdue = activeCases.filter((c) => c.dueAt < b.asOf).length;
   const waiting = cases.filter((c) => c.status === "pending_approval").length;
+  const blocked = openAlerts.filter((a) => a.decision === "block").length;
 
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const open = async () => {
+  const openCase = async (ids: string[]) => {
     try {
-      const c = await b.openCase([...picked], me);
+      const c = await b.openCase(ids, me);
       toast(`Opened ${c.id}, due ${when(c.dueAt)}`);
       setPicked(new Set());
       refresh();
       go(`/case/${c.id}`);
     } catch (e) { toast((e as Error).message, "error"); }
   };
+  const move = (step: number) => {
+    const i = shown.findIndex((a) => a.id === current);
+    const next = shown[Math.min(shown.length - 1, Math.max(0, i + step))];
+    if (next) { setSel(next.id); document.getElementById(`q-${next.id}`)?.focus(); }
+  };
+  const d = detail && detail.alert.id === current ? detail : null;
+  const dc = d ? people.get(d.alert.customerId) : undefined;
+  const sameCustomer = d ? openAlerts.filter((a) => a.customerId === d.alert.customerId) : [];
 
   return (
     <>
-      <div className="page-head">
-        <h1>Alert queue</h1>
-        <p>Transactions the rules scored at 40 or more, highest score first. Pick alerts for one customer to open a case.</p>
+      <div className="page-head row">
+        <div>
+          <h1>Alert queue</h1>
+          <p className="summary">
+            <a href="#/queue" onClick={(e) => { e.preventDefault(); setTab("open"); }}><b>{openAlerts.length}</b> open</a>
+            <span><b className={blocked ? "red-t" : ""}>{blocked}</b> payment{blocked === 1 ? "" : "s"} held</span>
+            <a href="#/screening"><b>{matches}</b> sanctions match{matches === 1 ? "" : "es"} to review</a>
+            <a href="#/cases"><b className={overdue ? "red-t" : ""}>{overdue}</b> of {activeCases.length} cases overdue</a>
+            <a href="#/cases"><b>{waiting}</b> waiting for a lead</a>
+          </p>
+        </div>
       </div>
       {intro && (
-        <section className="intro" aria-label="About this demo">
-          <button className="close" onClick={hideIntro} aria-label="Hide this introduction"><Icon n="x" /></button>
-          <h2>The console a fraud and anti-money-laundering team works in</h2>
-          <p>A payments system sends every transaction to Riskdesk and gets back allow, review or block. What scores 40 or more lands here, with the reason in plain words. Three things to try:</p>
-          <ol>
-            <li><b>Open the top alert</b> to see each rule that fired, the transactions behind it and the trace of the scoring.</li>
-            <li><b>Tick alerts and open a case</b>, propose a closure, then switch "Acting as" to a lead: the same person can't approve their own closure.</li>
-            <li><b>Open the audit log</b>, check the chain, then change an entry: the check shows exactly where it was altered.</li>
-          </ol>
-        </section>
-      )}
-      <div className="kpis">
-        <div className="kpi blue"><span className="ic"><Icon n="siren" /></span><div><b>{openAlerts.length}</b><span>open alerts to triage</span></div></div>
-        <a className="kpi red" href="#/screening"><span className="ic"><Icon n="scan-search" /></span><div><b>{matches}</b><span>sanctions match{matches === 1 ? "" : "es"} to review</span></div></a>
-        <a className="kpi amber" href="#/cases"><span className="ic"><Icon n="clock" /></span><div><b>{overdue}</b><span>case{overdue === 1 ? "" : "s"} past due of {activeCases.length} active</span></div></a>
-        <a className="kpi teal" href="#/cases"><span className="ic"><Icon n="check" /></span><div><b>{waiting}</b><span>closure{waiting === 1 ? "" : "s"} waiting for a lead</span></div></a>
-      </div>
-      <div className="tabs">
-        <div role="tablist" aria-label="Alert status" style={{ display: "contents" }}>
-        {(["open", "in_case", "closed"] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setPicked(new Set()); }}>
-            {t === "open" ? "Open" : t === "in_case" ? "In a case" : "Closed"} <b>{alerts.filter((a) => a.status === t).length}</b>
-          </button>
-        ))}
+        <div className="intro-line" role="note">
+          <Icon n="info" sm />
+          <span>Made-up data. Try: pick an alert and open a case, then switch "Acting as" to a lead to approve it, or change an entry in the <a href="#/audit">audit log</a>.</span>
+          <button className="close" onClick={hideIntro} aria-label="Hide this tip"><Icon n="x" sm /></button>
         </div>
-        {tab === "open" && (
-          <button className="primary right" disabled={!picked.size || !oneCustomer} onClick={open}
-            title={picked.size && !oneCustomer ? "A case covers one customer" : ""}>
-            Open case{picked.size ? ` from ${picked.size}` : ""}
-          </button>
-        )}
-      </div>
-      {!shown.length ? <Empty>Nothing here.</Empty> : (
-        <table className="grid queue">
-          <thead><tr>{tab === "open" && <th><span className="vh">Select</span></th>}<th>Score</th><th>Customer</th><th>Why</th><th>Decision</th><th>Raised</th></tr></thead>
-          <tbody>
-            {shown.map((a) => {
-              const c = people.get(a.customerId);
-              return (
-                <tr key={a.id} onClick={() => go(`/alert/${a.id}`)} className={`link sev-${a.decision === "block" ? "hi" : a.score >= 60 ? "mid" : "lo"}`} tabIndex={0} aria-label={`${a.id}, ${c?.name ?? a.customerId}, score ${a.score}`}
-                  onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) go(`/alert/${a.id}`); }}>
-                  {tab === "open" && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${a.id}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /></td>}
-                  <td className="sc"><Score v={a.score} /></td>
-                  <td className="who"><b>{c?.name ?? a.customerId}</b><small>{a.customerId}{c?.riskTier === "high" ? " · high-risk customer" : ""}</small></td>
-                  <td className="why">{a.hits.map((h) => <span key={h.ruleId}>{h.reason}</span>)}</td>
-                  <td className="dec"><Decision d={a.decision} /></td>
-                  <td className="when"><span title={when(a.createdAt)}>{ago(a.createdAt, b.asOf)}</span>{a.caseId && <small>{a.caseId}</small>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
       )}
+      <div className="triage">
+        <section className="qlist" aria-label="Alerts">
+          <div className="qbar">
+            <div role="tablist" aria-label="Alert status" className="seg">
+              {(["open", "in_case", "closed"] as const).map((t) => (
+                <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setPicked(new Set()); setSel(null); }}>
+                  {t === "open" ? "Open" : t === "in_case" ? "In a case" : "Closed"} <b>{alerts.filter((a) => a.status === t).length}</b>
+                </button>
+              ))}
+            </div>
+            {tab === "open" && picked.size > 0 && (
+              <button className="primary sm" disabled={!oneCustomer} onClick={() => openCase([...picked])} title={!oneCustomer ? "A case covers one customer" : ""}>
+                Open case from {picked.size}
+              </button>
+            )}
+          </div>
+          {!shown.length ? <Empty>Nothing here.</Empty> : (
+            <ul className="qitems" onKeyDown={(e) => {
+              if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); move(1); }
+              if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); move(-1); }
+            }}>
+              {shown.map((a) => {
+                const c = people.get(a.customerId);
+                const on = a.id === current;
+                return (
+                  <li key={a.id} className={`qitem sev-${severity(a)} ${on ? "on" : ""}`}>
+                    {tab === "open" && <input type="checkbox" aria-label={`Select ${a.id}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} />}
+                    <button id={`q-${a.id}`} className="qmain" aria-current={on ? "true" : undefined}
+                      onClick={() => { if (on && matchMedia("(max-width: 1099px)").matches) go(`/alert/${a.id}`); else setSel(a.id); }}
+                      onDoubleClick={() => go(`/alert/${a.id}`)}>
+                      <Score v={a.score} />
+                      <span className="qtext">
+                        <span className="qtop"><b>{c?.name ?? a.customerId}</b><SevBadge a={a} />{a.decision === "block" && <span className="pill d-block"><Icon n="lock" sm />Held</span>}</span>
+                        <span className="qwhy">{a.hits[0]?.reason}{a.hits.length > 1 && <em> +{a.hits.length - 1} more</em>}</span>
+                      </span>
+                      <span className="qwhen">{ago(a.createdAt, b.asOf)}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p className="qhint muted">↑ ↓ to move, Enter to preview, double-click or the button to open the full alert.</p>
+        </section>
+        <aside className="qpreview" aria-label="Selected alert" aria-live="polite">
+          {!d ? <div className="empty">Pick an alert to see its evidence here.</div> : (
+            <>
+              <div className="pv-head">
+                <Score v={d.alert.score} />
+                <div>
+                  <h2 className="pv-title">{dc?.name ?? d.alert.customerId} <SevBadge a={d.alert} /></h2>
+                  <p className="muted">{d.alert.id} · {d.alert.customerId}{dc?.riskTier === "high" ? " · high-risk customer" : ""} · raised {when(d.alert.createdAt)} UTC</p>
+                </div>
+              </div>
+              <h3 className="pv-h">Why it was flagged</h3>
+              {d.alert.hits.map((h) => (
+                <div className="pv-hit" key={h.ruleId}><b className="plus">+{h.score}</b><span>{h.reason}</span></div>
+              ))}
+              <h3 className="pv-h">The {d.transactions.length} transaction{d.transactions.length > 1 ? "s" : ""} behind it</h3>
+              <ul className="pv-tx">
+                {d.transactions.slice(0, 6).map((t) => (
+                  <li key={t.id}><span>{when(t.createdAt)}</span><span>{KIND[t.kind]}{t.country ? ` to ${t.country}` : ""}{t.status === "declined" ? " · declined" : ""}</span><b>{money(t.amount, t.currency)}</b></li>
+                ))}
+                {d.transactions.length > 6 && <li className="muted">and {d.transactions.length - 6} more</li>}
+              </ul>
+              <div className="pv-actions">
+                {d.alert.status === "open" ? (
+                  <button className="primary" onClick={() => openCase(sameCustomer.map((a) => a.id))}>
+                    Open a case{sameCustomer.length > 1 ? ` with all ${sameCustomer.length} of their alerts` : ""}
+                  </button>
+                ) : d.alert.caseId && <a className="button" href={`#/case/${d.alert.caseId}`}>Go to {d.alert.caseId}</a>}
+                <a className="button ghost" href={`#/alert/${d.alert.id}`}>Full alert<Icon n="arrow-up-right" sm /></a>
+              </div>
+              <p className="muted small">{d.alert.decision === "block" ? "The payment is held until the case is decided." : "The payment went through; review decides whether to act."}</p>
+            </>
+          )}
+        </aside>
+      </div>
     </>
   );
 }
@@ -125,34 +189,44 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
     try { const k = await b.openCase([a.id], me); refresh(); go(`/case/${k.id}`); } catch (e) { toast((e as Error).message, "error"); }
   };
 
+  const parts = a.hits.map((h) => ({ label: rules.get(h.ruleId)?.name ?? h.ruleId, v: h.score, sev: h.severity }));
+  const extra = a.score - parts.reduce((s2, p) => s2 + p.v, 0);
+  if (extra > 0) parts.push({ label: "High-risk customer", v: extra, sev: "low" });
+
   return (
     <>
-      <div className="page-head row">
-        <div>
-          <a className="back" href="#/queue"><Icon n="chevron-left" sm />Alerts</a>
-          <h1>{a.id} <Decision d={a.decision} /> <Status s={a.status} /></h1>
-          <p>{c?.name} · raised {when(a.createdAt)} UTC</p>
+      <div className="page-head">
+        <a className="back" href="#/queue"><Icon n="chevron-left" sm />Alerts</a>
+        <h1>{c?.name ?? a.customerId} <SevBadge a={a} /> <Decision d={a.decision} /> <Status s={a.status} /></h1>
+        <p>{a.id} · {a.customerId} · raised {when(a.createdAt)} UTC</p>
+      </div>
+      <section className="decide" aria-label="Decision">
+        <Score v={a.score} />
+        <div className="decide-text">
+          <b>{a.status === "open" ? (a.decision === "block" ? "The payment is held until a case decides it. Open one to work it." : "The payment went through. Open a case if the evidence warrants one.") : a.status === "in_case" ? `Being worked in ${a.caseId}.` : "Closed."}</b>
+          <div className="stack-bar" role="img" aria-label={`Score ${a.score}: ${parts.map((p) => `${p.label} ${p.v}`).join(", ")}; 40 sends it to review`}>
+            {parts.map((p) => <span key={p.label} className={`seg ${p.sev}`} style={{ width: `${p.v}%` }} title={`${p.label} +${p.v}`} />)}
+            <i style={{ left: "40%" }} />
+          </div>
+          <span className="muted small">{parts.map((p) => `${p.label} +${p.v}`).join(" · ")}. 40 or more goes to review (the line).</span>
         </div>
         <div className="head-actions">
-          <Score v={a.score} />
           {a.status === "open" ? <button className="primary" onClick={open}>Open case</button> : a.caseId && <a className="button" href={`#/case/${a.caseId}`}>Go to {a.caseId}</a>}
         </div>
-      </div>
+      </section>
       <div className="cols">
         <div>
-          <Card title="Why it was flagged">
+          <Card title="Evidence">
             {a.hits.map((h) => (
               <div className="hit" key={h.ruleId}>
-                <div><b>{rules.get(h.ruleId)?.name ?? h.ruleId}</b><span className={`sev ${h.severity}`}>{h.severity}</span><span className="plus">+{h.score}</span></div>
+                <div><b>{rules.get(h.ruleId)?.name ?? h.ruleId}</b><span className="plus">+{h.score}</span></div>
                 <p>{h.reason}</p>
                 <small>{rules.get(h.ruleId)?.typology}</small>
               </div>
             ))}
-            {a.score > a.hits.reduce((s, h) => s + h.score, 0) && <p className="muted">+{a.score - a.hits.reduce((s, h) => s + h.score, 0)} because the customer is rated high risk.</p>}
-          </Card>
-          <Card title="Transactions behind it">
+            <h3 className="pv-h">The transactions behind it</h3>
             <table className="grid compact">
-              <thead><tr><th>When (UTC)</th><th>Kind</th><th>Amount</th><th>Counterparty</th><th>Device</th></tr></thead>
+              <thead><tr><th>When (UTC)</th><th>Kind</th><th className="num">Amount</th><th>Counterparty</th><th>Device</th></tr></thead>
               <tbody>{transactions.map((t) => (
                 <tr key={t.id}><td>{when(t.createdAt)}</td><td>{KIND[t.kind]}{t.status === "declined" && <span className="pill s-declined">Declined</span>}</td>
                   <td className="num">{money(t.amount, t.currency)}</td><td>{t.counterparty ?? "–"}{t.country && ` (${t.country})`}</td><td>{t.deviceId}</td></tr>
@@ -167,23 +241,6 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
           )}
         </div>
         <div>
-          <Card title="How the score adds up" aside={`${a.score} of 100`}>
-            {(() => {
-              const parts = a.hits.map((h) => ({ label: rules.get(h.ruleId)?.name ?? h.ruleId, v: h.score, sev: h.severity }));
-              const extra = a.score - parts.reduce((s2, p) => s2 + p.v, 0);
-              if (extra > 0) parts.push({ label: "High-risk customer", v: extra, sev: "low" });
-              return (
-                <>
-                  <div className="stack-bar" role="img" aria-label={parts.map((p) => `${p.label} ${p.v}`).join(", ")}>
-                    {parts.map((p) => <span key={p.label} className={`seg ${p.sev}`} style={{ width: `${p.v}%` }} />)}
-                    <i style={{ left: "40%" }} title="Review threshold" />
-                  </div>
-                  <ul className="parts">{parts.map((p) => <li key={p.label}><span className={`dot ${p.sev}`} />{p.label}<b>+{p.v}</b></li>)}</ul>
-                  <p className="muted" style={{ margin: "8px 0 0" }}>40 or more goes to review; the line marks it.</p>
-                </>
-              );
-            })()}
-          </Card>
           {c && (
             <Card title="Customer">
               <dl className="facts">

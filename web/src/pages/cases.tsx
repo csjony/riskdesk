@@ -19,29 +19,32 @@ export function CasesPage({ b, go, version }: PageProps) {
         <h1>Cases</h1>
         <p>One customer's alerts, worked together. Due dates follow priority: 1 day for high, 3 for medium, 7 for low. Closing a case needs a lead who didn't propose it.</p>
       </div>
-      {sorted.length > 0 && (
-        <div className="kpis">
-          <div className="kpi blue"><span className="ic"><Icon n="folder-open" /></span><div><b>{cases.filter((c) => c.status === "open").length}</b><span>open</span></div></div>
-          <div className="kpi amber"><span className="ic"><Icon n="clock" /></span><div><b>{cases.filter((c) => c.status === "pending_approval").length}</b><span>waiting for a lead's approval</span></div></div>
-          <div className="kpi red"><span className="ic"><Icon n="triangle-alert" /></span><div><b>{cases.filter((c) => c.status !== "closed" && c.dueAt < b.asOf).length}</b><span>past due</span></div></div>
-          <div className="kpi teal"><span className="ic"><Icon n="check" /></span><div><b>{cases.filter((c) => c.status === "closed").length}</b><span>closed, each by a second person</span></div></div>
-        </div>
-      )}
+      {sorted.length > 0 && (() => {
+        const overdue = cases.filter((c) => c.status !== "closed" && c.dueAt < b.asOf).length;
+        return (
+          <p className="summary" style={{ marginBottom: 16 }}>
+            <span><b>{cases.filter((c) => c.status === "open").length}</b> open</span>
+            <span><b>{cases.filter((c) => c.status === "pending_approval").length}</b> waiting for a lead</span>
+            <span><b className={overdue ? "red-t" : ""}>{overdue}</b> past due</span>
+            <span><b>{cases.filter((c) => c.status === "closed").length}</b> closed, each by a second person</span>
+          </p>
+        );
+      })()}
       {!sorted.length ? <Empty>No cases yet. Open one from the alert queue.</Empty> : (
-        <table className="grid">
+        <table className="grid cases">
           <thead><tr><th>Case</th><th>Customer</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Outcome</th></tr></thead>
           <tbody>{sorted.map((c) => {
             const late = c.status !== "closed" && c.dueAt < b.asOf;
             return (
               <tr key={c.id} className="link" onClick={() => go(`/case/${c.id}`)} tabIndex={0} aria-label={`${c.id}, ${people.get(c.customerId)?.name ?? c.customerId}`}
                 onKeyDown={(e) => { if (e.key === "Enter") go(`/case/${c.id}`); }}>
-                <td><b>{c.id}</b><small>{c.alertIds.length} alert{c.alertIds.length > 1 ? "s" : ""}</small></td>
-                <td>{people.get(c.customerId)?.name ?? c.customerId}</td>
-                <td><Status s={c.status} /></td>
-                <td><span className={`sev ${c.priority}`}>{c.priority}</span></td>
-                <td>{c.assignee}</td>
-                <td className={late ? "late" : ""}>{c.status === "closed" ? "–" : `${when(c.dueAt)}${late ? " · overdue" : ""}`}</td>
-                <td>{c.closed ? DISPOSITION[c.closed.disposition] : c.proposed ? `Proposed: ${DISPOSITION[c.proposed.disposition]}` : "–"}</td>
+                <td className="c-id"><b>{c.id}</b><small>{c.alertIds.length} alert{c.alertIds.length > 1 ? "s" : ""}</small></td>
+                <td className="c-who">{people.get(c.customerId)?.name ?? c.customerId}</td>
+                <td className="c-st"><Status s={c.status} /></td>
+                <td className="c-pr"><span className={`sev ${c.priority}`}>{c.priority}</span></td>
+                <td className="c-as">{c.assignee}</td>
+                <td className={`c-due ${late ? "late" : ""}`}>{c.status === "closed" ? "–" : `${when(c.dueAt)}${late ? " · overdue" : ""}`}</td>
+                <td className="c-out">{c.closed ? DISPOSITION[c.closed.disposition] : c.proposed ? `Proposed: ${DISPOSITION[c.proposed.disposition]}` : "–"}</td>
               </tr>
             );
           })}</tbody>

@@ -21,7 +21,7 @@ const shot = async (name, hash, expectText) => {
 // Ids come from the demo data, so the shots don't break when the demo's story changes.
 const data = await (await fetch(`${base}/demo.json`)).json();
 const pendingCase = data.cases.find((c) => c.status === "pending_approval").id;
-const takeover = data.alerts.find((a) => a.hits.some((h) => h.ruleId === "account_takeover")).id;
+const takeover = data.alerts.find((a) => a.status !== "closed" && a.hits.some((h) => h.ruleId === "account_takeover")).id;
 
 await shot("queue", "/queue", "Alert queue");
 await shot("alert", `/alert/${takeover}`, "How it was scored");
@@ -40,9 +40,14 @@ await shot("telemetry", "/telemetry", "Time to score a transaction");
 await shot("rules", "/rules", "Deposits kept under the reporting threshold");
 
 const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
-await phone.goto(`${base}/#/alert/${takeover}`);
-await phone.getByText("Why it was flagged").waitFor();
+await phone.goto(`${base}/#/queue`);
+await phone.getByText("Alert queue").waitFor();
+await phone.waitForTimeout(300);
 await phone.screenshot({ path: `${out}/phone.png` });
+await phone.goto(`${base}/#/alert/${takeover}`);
+await phone.getByText("Evidence").first().waitFor();
+await phone.waitForTimeout(300);
+await phone.screenshot({ path: `${out}/phone-alert.png` });
 
 // Accessibility: every page at desktop and phone width, with no serious or critical axe findings.
 for (const pg of [page, phone]) {

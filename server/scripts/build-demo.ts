@@ -27,7 +27,7 @@ const pick = <T>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)]!;
 const between = (a: number, b: number) => a + rnd() * (b - a);
 const cents = (n: number) => Math.round(n * 100) / 100;
 
-const ASOF = new Date("2026-12-14T17:00:00Z");
+const ASOF = new Date("2026-12-28T17:00:00Z");
 const START = new Date("2026-12-01T00:00:00Z");
 const at = (day: number, hour: number, minute = 0) => new Date(Date.UTC(2026, 11, day, hour, minute));
 
@@ -121,6 +121,51 @@ t(dormant, "transfer_out", 8_000, at(13, 15, 5), { counterparty: "ACC-CAR-DEALER
 // 9. Eight transfers in eight minutes.
 for (let k = 0; k < 8; k++) t(burst, "transfer_out", between(40, 90), at(14, 9, k), { counterparty: `ACC-${burst.id}-p1` });
 
+// The second fortnight: ordinary activity goes on, and a new set of patterns lands in the queue.
+// (Drawn after everything above, so the first fortnight's story stays exactly as it was.)
+const sofia = add({ id: "C0116", name: "Sofia Marchetti", country: "IT", createdAt: new Date("2025-04-11") });
+const jonah = add({ id: "C0117", name: "Jonah Weller", country: "DE", createdAt: new Date("2024-09-02") });
+const marek = add({ id: "C0118", name: "Marek Dvorak", country: "CZ", createdAt: new Date("2026-12-18"), riskTier: "medium" });
+const lior = add({ id: "C0119", name: "Lior Benami", country: "BE", createdAt: new Date("2026-12-25") });
+const hanne = add({ id: "C0120", name: "Hanne Sorensen", country: "DK", createdAt: new Date("2025-01-20") });
+const brendan = add({ id: "C0121", name: "Brendan Kehoe", country: "IE", createdAt: new Date("2021-03-15") });
+const selim = add({ id: "C0122", name: "Selim Aydin", country: "AT", riskTier: "high", createdAt: new Date("2024-06-30") });
+const pair = ["C0123", "C0124", "C0125"].map((id, i) => add({ id, name: ["Toma Rusu", "Ilie Rusu", "Dana Pop"][i]!, country: "RO", createdAt: new Date("2026-12-19") }));
+for (const c of [...customers.slice(0, 101), sofia, jonah, hanne, selim]) {
+  for (let d = 15; d <= 28; d++) {
+    const n = Math.floor(between(0, 3));
+    for (let k = 0; k < n; k++) ordinary(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
+    if (rnd() < 0.12) ordinary(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: `ACC-${c.id}-p1` });
+  }
+}
+for (const c of [sofia, jonah, hanne, selim]) for (const month of [8, 9, 10, 11]) {
+  const salary = 3_100;
+  ordinary(c, "deposit", salary, new Date(Date.UTC(2026, month, month === 11 ? 1 : 28, 7)), { counterparty: "EMPLOYER" });
+}
+// 10. Structuring again: five cash deposits under 10,000 across three branches.
+[[20, 10, 9_300], [20, 16, 9_750], [21, 11, 9_600], [21, 15, 9_850], [22, 12, 9_450]].forEach(([d, h, a]) => t(sofia, "deposit", a!, at(d!, h!, 5), { counterparty: "CASH-BRANCH" }));
+// 11. Account takeover: a password reset at night, then a new device sends 3,600 to a new payee.
+const ato2 = { kind: "password_reset" as const, at: at(27, 2, 10) };
+t(jonah, "transfer_out", 3_600, at(27, 3, 31), { counterparty: "ACC-NEW-9032", deviceId: "dev-unknown-41", ip: "198.51.100.23" });
+// 12. A ten-day-old account passing money straight through to a high-risk country.
+t(marek, "transfer_in", 7_400, at(24, 14, 5), { counterparty: "ACC-UNKNOWN-7" });
+t(marek, "transfer_out", 7_100, at(24, 14, 44), { counterparty: "ACC-OFFSHORE-9", country: "SY" });
+// 13. Card testing on a new account.
+for (let k = 0; k < 8; k++) t(lior, "card_charge", between(0.5, 2.5), at(26, 23, 40 + k), { counterparty: "MERCHANT-GIFTCARD", status: k % 4 === 3 ? "completed" : "declined" });
+// 14. Nine transfers in nine minutes.
+for (let k = 0; k < 9; k++) t(hanne, "transfer_out", between(30, 70), at(28, 13, 10 + k), { counterparty: `ACC-${hanne.id}-p1` });
+// 15. Quiet since August, then 12,000 out.
+t(brendan, "deposit", 220, new Date("2026-08-12T10:00:00Z"));
+t(brendan, "card_charge", 140, new Date("2026-08-14T10:00:00Z"));
+t(brendan, "transfer_out", 12_000, at(22, 11, 40), { counterparty: "ACC-NEW-3310" });
+// 16. A high-risk customer paying a sanctioned country.
+t(selim, "transfer_out", 2_750, at(26, 9, 15), { counterparty: "ACC-SY-14", country: "SY" });
+// 17. Six customers paying one new account in a day.
+customers.slice(20, 26).forEach((v, i) => t(v, "transfer_out", between(280, 900), at(23, 9 + i, 35), { counterparty: "ACC-4410" }));
+// 18. Three new accounts on one phone, one moving money out to a high-risk country.
+pair.forEach((c, i) => t(c, "deposit", 80 + i * 15, at(25, 16, i * 9), { deviceId: "dev-shared-7" }));
+t(pair[2]!, "transfer_out", 2_300, at(25, 17, 2), { deviceId: "dev-shared-7", counterparty: "ACC-YE-09", country: "YE" });
+
 txs.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
 
 let clock = ASOF;
@@ -130,6 +175,7 @@ const svc = new Service(repo, { now: () => clock, id: (p) => `${p}-${String(++id
 
 for (const c of customers) await repo.upsertCustomer(c);
 await repo.addProfileChange(ines.id, ato.kind, ato.at);
+await repo.addProfileChange(jonah.id, ato2.kind, ato2.at);
 
 // Everything below happens on one timeline, so the audit log is in time order the way a real one would be:
 // screening at onboarding, every transaction as it arrives, and the team working cases in between.
@@ -194,6 +240,9 @@ step(at(6, 15), () => svc.decide(C.T!.id, ola, true));
 open("M", at(9, 22), mule, dev);
 step(at(10, 9), () => svc.addNote(C.M!.id, dev, "Account opened Nov 20. Twice now, money from unknown senders left within the hour for accounts abroad."));
 step(at(10, 9, 30), () => svc.assign(C.M!.id, dev, maya.name));
+step(at(11, 16), () => svc.addNote(C.M!.id, maya, "Both senders are unknown to us; the receiving bank in the UAE confirmed the account was opened a week before the first payment."));
+step(at(12, 10), () => svc.propose(C.M!.id, maya, "report_filed", "Pass-through pattern twice in five days to offshore accounts; account frozen and report filed."));
+step(at(12, 15), () => svc.decide(C.M!.id, ola, true));
 
 open("I", at(10, 7), ines, maya);
 step(at(10, 7, 25), () => svc.addNote(C.I!.id, maya, "Called the customer: she didn't reset her password or make the payment. Card blocked, recall requested."));
@@ -203,11 +252,19 @@ step(at(10, 9), () => svc.decide(C.I!.id, sam, true));
 open("K", at(11, 8), cardTester, dev);
 step(at(11, 8, 30), () => svc.addNote(C.K!.id, dev, "Seven charges to a donation page within six minutes, five declined. Classic card testing on a two-day-old account."));
 step(at(11, 9), () => svc.propose(C.K!.id, dev, "fraud_confirmed", "Card testing pattern; close the account and report the cards."));
+step(at(11, 14), () => svc.decide(C.K!.id, sam, true));
 
 open("D", at(14, 8), dormant, maya);
 step(at(14, 9), () => svc.addNote(C.D!.id, maya, "Customer sent the car purchase invoice, matches the payee and amount."));
 step(at(14, 9, 10), () => svc.propose(C.D!.id, maya, "false_positive", "Documented car purchase from a dealer."));
 step(at(14, 10), () => svc.decide(C.D!.id, sam, true));
+
+open("S", at(26, 10), sofia, dev);
+step(at(26, 10, 30), () => svc.addNote(C.S!.id, dev, "Five cash deposits in three days at three branches, 47,950 in all. Asked the customer for the source of funds."));
+step(at(28, 11), () => svc.addNote(C.S!.id, dev, "No reply after two days, and no business on file that takes cash."));
+step(at(28, 11, 20), () => svc.propose(C.S!.id, dev, "report_filed", "Deposits kept just under the threshold across three branches; suspicious activity report drafted."));
+open("J", at(27, 7, 50), jonah, maya);
+step(at(27, 8, 5), () => svc.addNote(C.J!.id, maya, "Payment held. Left a voicemail and sent an in-app message asking the customer to confirm the password reset."));
 
 // Screening reviews.
 const sOf = async (c: Customer) => (await repo.listScreenings()).find((x) => x.customerId === c.id)!;

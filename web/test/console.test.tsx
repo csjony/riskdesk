@@ -24,12 +24,17 @@ afterEach(cleanup);
 const mount = async () => render(<App backend={await demoBackend()} />);
 const go = async (hash: string) => { location.hash = hash; window.dispatchEvent(new HashChangeEvent("hashchange")); };
 
-it("shows the queue with reasons, highest score first", async () => {
+it("shows the queue with reasons, highest score first, and previews the top alert", async () => {
   await mount();
-  const rows = await screen.findAllByRole("row");
-  expect(rows.length).toBeGreaterThan(5);
-  expect(within(rows[1]!).getByText("55")).toBeTruthy();
-  expect(screen.getByText(/This device has been used by 4 different customers/)).toBeTruthy();
+  const list = await screen.findByRole("region", { name: "Alerts" });
+  const items = within(list).getAllByRole("listitem");
+  expect(items.length).toBeGreaterThan(10);
+  const top = data.alerts.find((a) => a.id === openAlert)!;
+  expect(within(items[0]!).getByText(String(top.score))).toBeTruthy();
+  expect(within(items[0]!).getByText("High")).toBeTruthy();
+  const preview = screen.getByRole("complementary", { name: "Selected alert" });
+  expect(await within(preview).findByText(new RegExp(openAlert))).toBeTruthy();
+  expect(within(preview).getByText("Why it was flagged")).toBeTruthy();
 });
 
 it("an analyst can't approve a closure, a lead can", async () => {
