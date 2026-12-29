@@ -31,7 +31,7 @@ it("shows the queue with reasons, highest score first, and previews the top aler
   expect(items.length).toBeGreaterThan(10);
   const top = data.alerts.find((a) => a.id === openAlert)!;
   expect(within(items[0]!).getByText(String(top.score))).toBeTruthy();
-  expect(within(items[0]!).getByText("High")).toBeTruthy();
+  expect(within(items[0]!).getByText("Urgent")).toBeTruthy();
   const preview = screen.getByRole("complementary", { name: "Selected alert" });
   expect(await within(preview).findByText(new RegExp(openAlert))).toBeTruthy();
   expect(within(preview).getByText("Why it was flagged")).toBeTruthy();

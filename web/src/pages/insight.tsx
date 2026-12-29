@@ -12,12 +12,21 @@ export function RulesPage({ b }: PageProps) {
         <h1>Rules</h1>
         <p>Each rule looks for one fraud or money-laundering pattern and explains a hit in a sentence. Scores add up; 40 sends a transaction to review and 80 blocks it. A high-risk customer adds 15. Thresholds here are examples a compliance team would tune.</p>
       </div>
+      <Card title="How the queue ranks alerts">
+        <p>Every alert in the queue is already over the review line, so its label says what to look at first, never that it is low risk.</p>
+        <ul className="rank">
+          <li><span className="sevbadge urgent">Urgent</span> The payment is held, or the score is 80 or more. Work these first; the customer is waiting on the decision.</li>
+          <li><span className="sevbadge high">High</span> A score of 60 or more, any high-weight rule, or any payment to a high-risk country. A sanctions or terrorist-financing exposure can't wait behind routine alerts, whatever its score.</li>
+          <li><span className="sevbadge medium">Medium</span> Everything else from 40 to 59: worth a look today, usually a pattern that needs the customer's context.</li>
+        </ul>
+        <p className="muted">The weight on each rule below is how much it adds to the score, not the alert's priority.</p>
+      </Card>
       <div className="rule-grid">
         {rules.map((r) => (
           <Card key={r.id} title={r.name} aside={<span className="plus">+{r.score}</span>}>
             <p>{r.description}</p>
             <p className="muted">{r.typology}</p>
-            <p className="rule-foot"><span className={`sev ${r.severity}`}>{r.severity}</span><code>{r.id}</code>{r.hits !== undefined && <span>{r.hits} alert{r.hits === 1 ? "" : "s"}</span>}</p>
+            <p className="rule-foot"><span className={`sev ${r.severity}`}>{r.severity} weight</span><code>{r.id}</code>{r.hits !== undefined && <span>{r.hits} alert{r.hits === 1 ? "" : "s"}</span>}</p>
           </Card>
         ))}
       </div>

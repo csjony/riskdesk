@@ -290,7 +290,7 @@ button.sm { min-height: 32px; padding: 4px 12px; font-size: 13px; }
 .qitems { list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 290px); overflow-y: auto; }
 .qitem { display: flex; align-items: center; gap: 4px; padding-left: 14px; border-bottom: 1px solid var(--line); position: relative; }
 .qitem::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--blue); }
-.qitem.sev-high::before { background: var(--red); } .qitem.sev-medium::before { background: var(--amber); }
+.qitem.sev-urgent::before { background: var(--red); } .qitem.sev-high::before { background: var(--amber); }
 .qitem:last-child { border-bottom: 0; }
 .qitem.on { background: var(--panel-2); }
 .qmain { flex: 1; min-width: 0; display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; border: 0; background: transparent; border-radius: 0; padding: 12px 14px 12px 8px; font-weight: 400; min-height: 0; }
@@ -306,7 +306,7 @@ button.sm { min-height: 32px; padding: 4px 12px; font-size: 13px; }
 .qwhen { color: var(--ink3); font-size: 12.5px; white-space: nowrap; }
 .qhint { padding: 8px 14px; margin: 0; border-top: 1px solid var(--line); font-size: 12px; }
 .sevbadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px 2px 5px; border-radius: 5px; }
-.sevbadge.high { background: var(--red-soft); color: var(--red); } .sevbadge.medium { background: var(--amber-soft); color: var(--amber); } .sevbadge.low { background: var(--blue-soft); color: var(--blue); }
+.sevbadge.urgent { background: var(--red-soft); color: var(--red); } .sevbadge.high { background: var(--amber-soft); color: var(--amber); } .sevbadge.medium { background: var(--blue-soft); color: var(--blue); }
 .sevbadge .icon { width: 13px; height: 13px; }
 .qpreview { position: sticky; top: 76px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
 .qpreview .empty { border: 0; padding: 40px 10px; }
@@ -388,3 +388,7 @@ a.button { color: var(--ink); text-decoration: none; }
   table.grid.cases td.c-due::before { content: "Due "; color: var(--ink3); }
   table.grid.cases tr:has(.s-closed) td.c-due { display: none; }
 }
+.rank { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 10px; }
+.rank li { display: grid; grid-template-columns: 92px 1fr; gap: 12px; align-items: baseline; color: var(--ink2); }
+.rank .sevbadge { justify-self: start; }
+.page-head + .card { margin-bottom: 18px; }
