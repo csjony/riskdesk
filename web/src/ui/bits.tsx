@@ -1,8 +1,12 @@
+import type React from "react";
 import type { ReactNode } from "react";
 import type { Span } from "../backend";
 
-export const Score = ({ v }: { v: number }) => <span className={`score ${v >= 80 ? "hi" : v >= 60 ? "mid" : "lo"}`}>{v}</span>;
-export const Decision = ({ d }: { d: string }) => <span className={`pill d-${d}`}>{d === "block" ? "Blocked" : d === "review" ? "Review" : "Allowed"}</span>;
+export const Icon = ({ n, sm }: { n: string; sm?: boolean }) => <svg className={`icon${sm ? " sm" : ""}`} aria-hidden="true"><use href={`#i-${n}`} /></svg>;
+export const Score = ({ v }: { v: number }) => (
+  <span className={`score ${v >= 80 ? "hi" : v >= 60 ? "mid" : "lo"}`} style={{ "--v": Math.min(100, v) } as React.CSSProperties} role="img" aria-label={`Risk score ${v} of 100`}><b>{v}</b></span>
+);
+export const Decision = ({ d }: { d: string }) => <span className={`pill d-${d}`}>{d === "block" ? <><Icon n="lock" sm />Blocked</> : d === "review" ? <><Icon n="clock" sm />Review</> : <><Icon n="check" sm />Allowed</>}</span>;
 export const Status = ({ s }: { s: string }) => <span className={`pill s-${s}`}>{({ open: "Open", in_case: "In a case", closed: "Closed", pending_approval: "Waiting for approval", potential_match: "Potential match", confirmed: "Confirmed", dismissed: "Dismissed", clear: "Clear" } as Record<string, string>)[s] ?? s}</span>;
 export const Card = ({ title, children, aside }: { title?: string; children: ReactNode; aside?: ReactNode }) => (
   <section className="card">{title && <h2>{title}{aside && <span className="aside">{aside}</span>}</h2>}{children}</section>

@@ -29,7 +29,7 @@ export function ScreeningPage({ b, me, version, refresh, toast }: PageProps) {
             <p className="muted">{s.customerId} · {c?.country}{c?.dob ? ` · born ${c.dob}` : ""} · screened {day(s.at)}</p>
             {s.matches.map((m) => (
               <div className="match" key={m.entry.id}>
-                <div className="meter" aria-label={`${Math.round(m.score * 100)}% match`}><span style={{ width: `${m.score * 100}%` }} /></div>
+                <div className="meter" role="img" aria-label={`${Math.round(m.score * 100)}% match`}><span style={{ width: `${m.score * 100}%` }} /></div>
                 <div>
                   <b>{m.entry.name}</b> <span className="tag">{m.entry.list}</span> <span className="tag">{m.entry.id}</span>
                   <p>{m.reasons.join("; ")}.</p>

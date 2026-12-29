@@ -1,6 +1,9 @@
 // Takes the README screenshots and fails if a page doesn't show what it should.
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+
+const axePath = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const [base, out] = process.argv.slice(2);
 mkdirSync(out, { recursive: true });
@@ -40,6 +43,18 @@ const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, dev
 await phone.goto(`${base}/#/alert/${takeover}`);
 await phone.getByText("Why it was flagged").waitFor();
 await phone.screenshot({ path: `${out}/phone.png` });
+
+// Accessibility: every page at desktop and phone width, with no serious or critical axe findings.
+for (const pg of [page, phone]) {
+  for (const hash of ["/queue", `/alert/${takeover}`, "/cases", `/case/${pendingCase}`, "/screening", "/audit", "/rules", "/telemetry"]) {
+    await pg.goto(`${base}/#${hash}`);
+    await pg.locator("main h1").first().waitFor();
+    await pg.addScriptTag({ path: axePath });
+    const found = await pg.evaluate(async () => (await axe.run(document, { runOnly: ["wcag2a", "wcag2aa"] })).violations // eslint-disable-line no-undef
+      .filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).slice(0, 3).join(", ")}`));
+    if (found.length) errors.push(`axe on #${hash} at ${pg.viewportSize().width}px: ${found.join("; ")}`);
+  }
+}
 
 await browser.close();
 if (errors.length) { console.error(errors); process.exit(1); }

@@ -4,20 +4,28 @@ import type { Customer, Transaction } from "@core/types.js";
 import type { PageProps } from "../App";
 import type { Span } from "../backend";
 import { ago, KIND, money, when } from "../format";
-import { Card, Decision, Empty, Score, Status, Waterfall } from "../ui/bits";
+import { Card, Decision, Empty, Icon, Score, Status, Waterfall } from "../ui/bits";
+import type { Case } from "@core/repo.js";
 
 export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
   const [alerts, setAlerts] = useState<Alert[] | null>(null);
   const [people, setPeople] = useState<Map<string, Customer>>(new Map());
+  const [cases, setCases] = useState<Case[]>([]);
+  const [matches, setMatches] = useState(0);
   const [tab, setTab] = useState<"open" | "in_case" | "closed">("open");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [intro, setIntro] = useState(() => b.mode === "demo" && localStorage.getItem("riskdesk.intro") !== "hidden");
   const hideIntro = () => { localStorage.setItem("riskdesk.intro", "hidden"); setIntro(false); };
-  useEffect(() => { b.alerts().then(setAlerts); b.customers().then(setPeople); }, [b, version]);
+  useEffect(() => { b.alerts().then(setAlerts); b.customers().then(setPeople); b.cases().then(setCases); b.screenings().then((x) => setMatches(x.filter((m) => m.status === "potential_match").length)); }, [b, version]);
   if (!alerts) return null;
   const shown = alerts.filter((a) => a.status === tab);
   const pickedAlerts = alerts.filter((a) => picked.has(a.id));
   const oneCustomer = new Set(pickedAlerts.map((a) => a.customerId)).size === 1;
+
+  const openAlerts = alerts.filter((a) => a.status === "open");
+  const activeCases = cases.filter((c) => c.status !== "closed");
+  const overdue = activeCases.filter((c) => c.dueAt < b.asOf).length;
+  const waiting = cases.filter((c) => c.status === "pending_approval").length;
 
   const toggle = (id: string) => setPicked((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const open = async () => {
@@ -38,7 +46,7 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
       </div>
       {intro && (
         <section className="intro" aria-label="About this demo">
-          <button className="close" onClick={hideIntro} aria-label="Hide this introduction">×</button>
+          <button className="close" onClick={hideIntro} aria-label="Hide this introduction"><Icon n="x" /></button>
           <h2>The console a fraud and anti-money-laundering team works in</h2>
           <p>A payments system sends every transaction to Riskdesk and gets back allow, review or block. What scores 40 or more lands here, with the reason in plain words. Three things to try:</p>
           <ol>
@@ -48,12 +56,20 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
           </ol>
         </section>
       )}
-      <div className="tabs" role="tablist">
+      <div className="kpis">
+        <div className="kpi blue"><span className="ic"><Icon n="siren" /></span><div><b>{openAlerts.length}</b><span>open alerts to triage</span></div></div>
+        <a className="kpi red" href="#/screening"><span className="ic"><Icon n="scan-search" /></span><div><b>{matches}</b><span>sanctions match{matches === 1 ? "" : "es"} to review</span></div></a>
+        <a className="kpi amber" href="#/cases"><span className="ic"><Icon n="clock" /></span><div><b>{overdue}</b><span>case{overdue === 1 ? "" : "s"} past due of {activeCases.length} active</span></div></a>
+        <a className="kpi teal" href="#/cases"><span className="ic"><Icon n="check" /></span><div><b>{waiting}</b><span>closure{waiting === 1 ? "" : "s"} waiting for a lead</span></div></a>
+      </div>
+      <div className="tabs">
+        <div role="tablist" aria-label="Alert status" style={{ display: "contents" }}>
         {(["open", "in_case", "closed"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setPicked(new Set()); }}>
             {t === "open" ? "Open" : t === "in_case" ? "In a case" : "Closed"} <b>{alerts.filter((a) => a.status === t).length}</b>
           </button>
         ))}
+        </div>
         {tab === "open" && (
           <button className="primary right" disabled={!picked.size || !oneCustomer} onClick={open}
             title={picked.size && !oneCustomer ? "A case covers one customer" : ""}>
@@ -63,12 +79,13 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
       </div>
       {!shown.length ? <Empty>Nothing here.</Empty> : (
         <table className="grid queue">
-          <thead><tr>{tab === "open" && <th aria-label="Select" />}<th>Score</th><th>Customer</th><th>Why</th><th>Decision</th><th>Raised</th></tr></thead>
+          <thead><tr>{tab === "open" && <th><span className="vh">Select</span></th>}<th>Score</th><th>Customer</th><th>Why</th><th>Decision</th><th>Raised</th></tr></thead>
           <tbody>
             {shown.map((a) => {
               const c = people.get(a.customerId);
               return (
-                <tr key={a.id} onClick={() => go(`/alert/${a.id}`)} className="link">
+                <tr key={a.id} onClick={() => go(`/alert/${a.id}`)} className={`link sev-${a.decision === "block" ? "hi" : a.score >= 60 ? "mid" : "lo"}`} tabIndex={0} aria-label={`${a.id}, ${c?.name ?? a.customerId}, score ${a.score}`}
+                  onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) go(`/alert/${a.id}`); }}>
                   {tab === "open" && <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${a.id}`} checked={picked.has(a.id)} onChange={() => toggle(a.id)} /></td>}
                   <td className="sc"><Score v={a.score} /></td>
                   <td className="who"><b>{c?.name ?? a.customerId}</b><small>{a.customerId}{c?.riskTier === "high" ? " · high-risk customer" : ""}</small></td>
@@ -112,7 +129,7 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
     <>
       <div className="page-head row">
         <div>
-          <a className="back" href="#/queue">← Queue</a>
+          <a className="back" href="#/queue"><Icon n="chevron-left" sm />Alerts</a>
           <h1>{a.id} <Decision d={a.decision} /> <Status s={a.status} /></h1>
           <p>{c?.name} · raised {when(a.createdAt)} UTC</p>
         </div>
@@ -150,6 +167,23 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
           )}
         </div>
         <div>
+          <Card title="How the score adds up" aside={`${a.score} of 100`}>
+            {(() => {
+              const parts = a.hits.map((h) => ({ label: rules.get(h.ruleId)?.name ?? h.ruleId, v: h.score, sev: h.severity }));
+              const extra = a.score - parts.reduce((s2, p) => s2 + p.v, 0);
+              if (extra > 0) parts.push({ label: "High-risk customer", v: extra, sev: "low" });
+              return (
+                <>
+                  <div className="stack-bar" role="img" aria-label={parts.map((p) => `${p.label} ${p.v}`).join(", ")}>
+                    {parts.map((p) => <span key={p.label} className={`seg ${p.sev}`} style={{ width: `${p.v}%` }} />)}
+                    <i style={{ left: "40%" }} title="Review threshold" />
+                  </div>
+                  <ul className="parts">{parts.map((p) => <li key={p.label}><span className={`dot ${p.sev}`} />{p.label}<b>+{p.v}</b></li>)}</ul>
+                  <p className="muted" style={{ margin: "8px 0 0" }}>40 or more goes to review; the line marks it.</p>
+                </>
+              );
+            })()}
+          </Card>
           {c && (
             <Card title="Customer">
               <dl className="facts">

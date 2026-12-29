@@ -4,7 +4,7 @@ import type { Alert, Case, Disposition } from "@core/repo.js";
 import type { Customer } from "@core/types.js";
 import type { PageProps } from "../App";
 import { DISPOSITION, label, when } from "../format";
-import { Card, Empty, Score, Status } from "../ui/bits";
+import { Card, Empty, Score, Status, Icon } from "../ui/bits";
 
 export function CasesPage({ b, go, version }: PageProps) {
   const [cases, setCases] = useState<Case[] | null>(null);
@@ -19,13 +19,22 @@ export function CasesPage({ b, go, version }: PageProps) {
         <h1>Cases</h1>
         <p>One customer's alerts, worked together. Due dates follow priority: 1 day for high, 3 for medium, 7 for low. Closing a case needs a lead who didn't propose it.</p>
       </div>
+      {sorted.length > 0 && (
+        <div className="kpis">
+          <div className="kpi blue"><span className="ic"><Icon n="folder-open" /></span><div><b>{cases.filter((c) => c.status === "open").length}</b><span>open</span></div></div>
+          <div className="kpi amber"><span className="ic"><Icon n="clock" /></span><div><b>{cases.filter((c) => c.status === "pending_approval").length}</b><span>waiting for a lead's approval</span></div></div>
+          <div className="kpi red"><span className="ic"><Icon n="triangle-alert" /></span><div><b>{cases.filter((c) => c.status !== "closed" && c.dueAt < b.asOf).length}</b><span>past due</span></div></div>
+          <div className="kpi teal"><span className="ic"><Icon n="check" /></span><div><b>{cases.filter((c) => c.status === "closed").length}</b><span>closed, each by a second person</span></div></div>
+        </div>
+      )}
       {!sorted.length ? <Empty>No cases yet. Open one from the alert queue.</Empty> : (
         <table className="grid">
           <thead><tr><th>Case</th><th>Customer</th><th>Status</th><th>Priority</th><th>Assignee</th><th>Due</th><th>Outcome</th></tr></thead>
           <tbody>{sorted.map((c) => {
             const late = c.status !== "closed" && c.dueAt < b.asOf;
             return (
-              <tr key={c.id} className="link" onClick={() => go(`/case/${c.id}`)}>
+              <tr key={c.id} className="link" onClick={() => go(`/case/${c.id}`)} tabIndex={0} aria-label={`${c.id}, ${people.get(c.customerId)?.name ?? c.customerId}`}
+                onKeyDown={(e) => { if (e.key === "Enter") go(`/case/${c.id}`); }}>
                 <td><b>{c.id}</b><small>{c.alertIds.length} alert{c.alertIds.length > 1 ? "s" : ""}</small></td>
                 <td>{people.get(c.customerId)?.name ?? c.customerId}</td>
                 <td><Status s={c.status} /></td>
@@ -74,7 +83,7 @@ export function CasePage({ b, me, id, version, refresh, toast }: PageProps & { i
     <>
       <div className="page-head row">
         <div>
-          <a className="back" href="#/cases">← Cases</a>
+          <a className="back" href="#/cases"><Icon n="chevron-left" sm />Cases</a>
           <h1>{c.id} <Status s={c.status} /></h1>
           <p>{who?.name} · {label(c.priority)} priority · assigned to {c.assignee} · {c.status === "closed" ? `closed ${when(c.closed!.at)}` : `due ${when(c.dueAt)} UTC`}</p>
         </div>

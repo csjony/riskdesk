@@ -126,7 +126,7 @@ TEST_DATABASE_URL=postgres://... npm test               # the workflow again on 
 cd ../web && npm test                                    # the console, rendered on the demo data
 ```
 
-The workflow tests run on both stores, so the in-memory store and PostgreSQL behave the same. The PostgreSQL-only tests show the audit table refusing updates and deletes, the chain staying intact under 20 concurrent appends, and the database refusing a self-approved closure. The console tests work a case through as an analyst and then a lead, and change an audit entry to check the verifier catches it.
+The workflow tests run on both stores, so the in-memory store and PostgreSQL behave the same. The PostgreSQL-only tests show the audit table refusing updates and deletes, the chain staying intact under 20 concurrent appends, and the database refusing a self-approved closure. The console tests work a case through as an analyst and then a lead, and change an audit entry to check the verifier catches it. CI also opens every page at desktop and phone width and fails if axe finds a serious or critical accessibility issue.
 
 ## Layout
 

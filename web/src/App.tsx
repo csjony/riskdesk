@@ -6,6 +6,7 @@ import { AuditPage } from "./pages/audit";
 import { CasePage, CasesPage } from "./pages/cases";
 import { RulesPage, TelemetryPage } from "./pages/insight";
 import { ScreeningPage } from "./pages/screening";
+import { Icon } from "./ui/bits";
 
 export interface PageProps { b: Backend; me: Actor; go: (path: string) => void; refresh: () => void; version: number; toast: (msg: string, kind?: "ok" | "error") => void }
 
@@ -60,34 +61,39 @@ export function App({ backend: b }: { backend: Backend }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, id, me, version]);
 
-  const nav: [string, string, number | null, string[]][] = [
-    ["/queue", "Alert queue", counts.alerts, ["queue", "alert"]],
-    ["/cases", "Cases", counts.cases, ["cases", "case"]],
-    ["/screening", "Screening", counts.screening, ["screening"]],
-    ["/audit", "Audit log", null, ["audit"]],
-    ["/rules", "Rules", null, ["rules"]],
-    ["/telemetry", "Telemetry", null, ["telemetry"]],
+  const nav: [string, string, number | null, string[], string][] = [
+    ["/queue", "Alerts", counts.alerts, ["queue", "alert"], "siren"],
+    ["/cases", "Cases", counts.cases, ["cases", "case"], "folder-open"],
+    ["/screening", "Screening", counts.screening, ["screening"], "scan-search"],
+    ["/audit", "Audit log", null, ["audit"], "shield-check"],
+    ["/rules", "Rules", null, ["rules"], "sliders-horizontal"],
+    ["/telemetry", "Telemetry", null, ["telemetry"], "activity"],
   ];
 
   return (
     <div className="shell">
       <aside className="side">
-        <a className="brand" href="#/queue"><span className="logo" aria-hidden>◆</span> Riskdesk</a>
-        <nav>
-          {nav.map(([href, text, n, keys]) => (
-            <a key={href} href={`#${href}`} className={keys.includes(section ?? "queue") || (!section && href === "/queue") ? "on" : ""}>
-              <span>{text}</span>{n ? <b className="count">{n}</b> : null}
-            </a>
-          ))}
+        <a className="brand" href="#/queue" aria-label="Riskdesk, alert queue"><Icon n="shield-alert" /></a>
+        <nav aria-label="Sections">
+          {nav.map(([href, text, n, keys, ic]) => {
+            const on = keys.includes(section ?? "queue") || (!section && href === "/queue");
+            return (
+              <a key={href} href={`#${href}`} className={on ? "on" : ""} aria-current={on ? "page" : undefined}>
+                <Icon n={ic} /><span>{text}</span>{n ? <b className="count" aria-label={`${n} waiting`}>{n}</b> : null}
+              </a>
+            );
+          })}
         </nav>
-        {counts.approvals > 0 && <a className="side-note" href="#/cases">{counts.approvals} closure{counts.approvals > 1 ? "s" : ""} waiting for a lead's approval</a>}
-        <p className="side-foot">Made-up customers and transactions. Data as of {b.asOf.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}.</p>
+        <p className="side-foot">Made-up data as of {b.asOf.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</p>
       </aside>
       <div className="main">
         <header className="top">
-          <span className="pill demo">{b.mode === "demo" ? "Demo: runs in your browser, changes aren't saved" : "Live"}</span>
+          <span className="product">Riskdesk<span>fraud and AML review</span></span>
+          <span className="spacer" />
+          {counts.approvals > 0 && <a className="side-note" href="#/cases"><Icon n="clock" sm />{counts.approvals} closure{counts.approvals > 1 ? "s" : ""} waiting for a lead</a>}
+          <span className="pill demo" title="Changes aren't saved">{b.mode === "demo" ? "Demo in your browser" : "Live"}</span>
           <label className="acting">
-            Acting as
+            <Icon n="user-round" sm /><span className="vh">Acting as</span>
             <select value={me.name} onChange={(e) => setMe(b.actors.find((a) => a.name === e.target.value)!)} aria-label="Acting as">
               {b.actors.map((a) => <option key={a.name} value={a.name}>{a.name} ({a.role})</option>)}
             </select>
