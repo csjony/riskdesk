@@ -20,6 +20,8 @@ export interface Backend {
   alerts(): Promise<Alert[]>;
   alert(id: string): Promise<{ alert: Alert; transactions: Transaction[]; trace: Span[] | null } | null>;
   history(customerId: string): Promise<Transaction[]>;
+  /** Other customers who share a device or a counterparty with these transactions, up to the given time. */
+  related(customerId: string, txs: Transaction[], upTo: Date): Promise<Related[]>;
   cases(): Promise<Case[]>;
   case(id: string): Promise<Case | null>;
   screenings(): Promise<Screening[]>;
@@ -34,6 +36,8 @@ export interface Backend {
   /** Demo only: change one audit entry, to show that verification catches it. */
   tamper?(seq: number): Promise<void>;
 }
+
+export interface Related { customerId: string; via: "device" | "counterparty"; value: string; count: number; last: Date }
 
 const revive = (_k: string, v: unknown) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(v) ? new Date(v) : v);
 
@@ -69,6 +73,23 @@ export async function demoBackend(url = "./demo.json"): Promise<Backend> {
       return { alert: a, transactions: await repo.getTransactions([...new Set(a.hits.flatMap((h) => h.transactionIds))]), trace: d.traces[id] ?? null };
     },
     history: async (cid) => repo.txs.filter((t) => t.customerId === cid),
+    related: async (cid, txs, upTo) => {
+      const devices = new Set(txs.map((t) => t.deviceId).filter((v): v is string => !!v));
+      // A shared shop or employer means nothing; a shared account that money is sent to does.
+      const sends = (t: Transaction) => t.kind === "transfer_out" || t.kind === "withdrawal";
+      const parties = new Set(txs.filter(sends).map((t) => t.counterparty).filter((v): v is string => !!v));
+      const found = new Map<string, Related>();
+      for (const t of repo.txs) {
+        if (t.customerId === cid || t.createdAt > upTo) continue;
+        const via = t.deviceId && devices.has(t.deviceId) ? (["device", t.deviceId] as const) : sends(t) && t.counterparty && parties.has(t.counterparty) ? (["counterparty", t.counterparty] as const) : null;
+        if (!via) continue;
+        const key = `${t.customerId}|${via[0]}|${via[1]}`;
+        const r = found.get(key) ?? { customerId: t.customerId, via: via[0], value: via[1], count: 0, last: t.createdAt };
+        r.count++; if (t.createdAt > r.last) r.last = t.createdAt;
+        found.set(key, r);
+      }
+      return [...found.values()].sort((a, b) => (a.via === b.via ? 0 : a.via === "device" ? -1 : 1) || b.count - a.count);
+    },
     cases: () => repo.listCases(),
     case: (id) => repo.getCase(id),
     screenings: () => repo.listScreenings(),
@@ -109,6 +130,7 @@ export function httpBackend(base: string, token: string, me: Actor): Backend {
       return { alert: a, transactions: a.transactions, trace: null };
     },
     history: async () => [],
+    related: async () => [],
     cases: () => call("/v1/cases"),
     case: async (id) => (await call<Case[]>("/v1/cases")).find((c) => c.id === id) ?? null,
     screenings: async () => [],

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { Alert } from "@core/repo.js";
 import type { Customer, Transaction } from "@core/types.js";
 import type { PageProps } from "../App";
-import type { Span } from "../backend";
+import type { Related, Span } from "../backend";
 import { ago, KIND, money, when } from "../format";
 import { Card, Decision, Empty, Icon, Score, Status, Waterfall } from "../ui/bits";
 import type { Case } from "@core/repo.js";
@@ -179,13 +179,18 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
   const [data, setData] = useState<{ alert: Alert; transactions: Transaction[]; trace: Span[] | null } | null | undefined>();
   const [c, setC] = useState<Customer | undefined>();
   const [history, setHistory] = useState<Transaction[]>([]);
+  const [related, setRelated] = useState<Related[]>([]);
+  const [names, setNames] = useState<Map<string, Customer>>(new Map());
   const [rules, setRules] = useState<Map<string, { name: string; typology: string }>>(new Map());
   useEffect(() => {
     b.alert(id).then(async (d) => {
       setData(d);
       if (!d) return;
-      setC((await b.customers()).get(d.alert.customerId));
+      const all = await b.customers();
+      setNames(all);
+      setC(all.get(d.alert.customerId));
       setHistory(await b.history(d.alert.customerId));
+      setRelated(await b.related(d.alert.customerId, d.transactions, d.alert.createdAt));
     });
     b.rules().then((r) => setRules(new Map(r.map((x) => [x.id, x]))));
   }, [b, id, version]);
@@ -259,6 +264,22 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
                 <dt>Customer since</dt><dd>{c.createdAt.toLocaleDateString("en-GB", { month: "short", year: "numeric" })}</dd>
                 <dt>Risk rating</dt><dd className={c.riskTier === "high" ? "warn" : ""}>{c.riskTier}</dd>
               </dl>
+            </Card>
+          )}
+          {b.mode === "demo" && (
+            <Card title="Linked customers" aside="same device or payee">
+              {related.length ? (
+                <ul className="linked">
+                  {related.slice(0, 6).map((r) => (
+                    <li key={`${r.customerId}${r.via}${r.value}`}>
+                      <Icon n={r.via === "device" ? "smartphone" : "landmark"} sm />
+                      <span><b>{names.get(r.customerId)?.name ?? r.customerId}</b><small>{r.via === "device" ? "same device" : "pays the same account"} <code>{r.value}</code></small></span>
+                      <span className="linked-n">{r.count} {r.count === 1 ? "payment" : "payments"}<small>last {when(r.last)}</small></span>
+                    </li>
+                  ))}
+                  {related.length > 6 && <li className="muted small">and {related.length - 6} more links</li>}
+                </ul>
+              ) : <p className="muted">No other customer used these devices or paid these accounts before the alert.</p>}
             </Card>
           )}
           <Card title="Activity before the alert">
