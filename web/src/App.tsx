@@ -91,7 +91,7 @@ export function App({ backend: b }: { backend: Backend }) {
         <header className="top">
           <span className="product"><Icon n="shield-alert" sm />Riskdesk<span>fraud and AML review</span></span>
           <span className="spacer" />
-          <button type="button" className="find" onClick={() => dispatchEvent(new Event("riskdesk:palette"))} aria-keyshortcuts="Control+K Meta+K /">
+          <button type="button" className="find" aria-label="Search customers, alerts and cases" onClick={() => dispatchEvent(new Event("riskdesk:palette"))} aria-keyshortcuts="Control+K Meta+K /">
             <Icon n="search" sm /><span>Search</span><kbd>Ctrl K</kbd>
           </button>
           {counts.approvals > 0 && <a className="side-note" href="#/cases" aria-label={`${counts.approvals} closure${counts.approvals > 1 ? "s" : ""} waiting for a lead`}><Icon n="clock" sm />{counts.approvals}<span className="long"> closure{counts.approvals > 1 ? "s" : ""} waiting for a lead</span></a>}
