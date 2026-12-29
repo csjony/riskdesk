@@ -7,6 +7,7 @@ import { CasePage, CasesPage } from "./pages/cases";
 import { RulesPage, TelemetryPage } from "./pages/insight";
 import { ScreeningPage } from "./pages/screening";
 import { Icon } from "./ui/bits";
+import { Palette } from "./ui/palette";
 
 export interface PageProps { b: Backend; me: Actor; go: (path: string) => void; refresh: () => void; version: number; toast: (msg: string, kind?: "ok" | "error") => void }
 
@@ -90,6 +91,9 @@ export function App({ backend: b }: { backend: Backend }) {
         <header className="top">
           <span className="product"><Icon n="shield-alert" sm />Riskdesk<span>fraud and AML review</span></span>
           <span className="spacer" />
+          <button type="button" className="find" onClick={() => dispatchEvent(new Event("riskdesk:palette"))} aria-keyshortcuts="Control+K Meta+K /">
+            <Icon n="search" sm /><span>Search</span><kbd>Ctrl K</kbd>
+          </button>
           {counts.approvals > 0 && <a className="side-note" href="#/cases" aria-label={`${counts.approvals} closure${counts.approvals > 1 ? "s" : ""} waiting for a lead`}><Icon n="clock" sm />{counts.approvals}<span className="long"> closure{counts.approvals > 1 ? "s" : ""} waiting for a lead</span></a>}
           <span className="pill demo" title="Changes aren't saved">{b.mode === "demo" ? "Demo in your browser" : "Live"}</span>
           <label className="acting">
@@ -101,6 +105,7 @@ export function App({ backend: b }: { backend: Backend }) {
         </header>
         <main>{page}</main>
       </div>
+      <Palette b={b} version={version} go={go} />
       {toastMsg && <div className={`toast ${toastMsg.kind}`} role="status">{toastMsg.msg}</div>}
     </div>
   );

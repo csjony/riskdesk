@@ -45,6 +45,10 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
   const [tab, setTab] = useState<"open" | "in_case" | "closed">("open");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [sel, setSel] = useState<string | null>(null);
+  // Narrowing the queue: words to match (name, alert ID or reason), a priority, and the order.
+  const [q, setQ] = useState("");
+  const [pri, setPri] = useState<Priority | "all">("all");
+  const [order, setOrder] = useState<"priority" | "newest" | "score">("priority");
   const [detail, setDetail] = useState<{ alert: Alert; transactions: Transaction[] } | null>(null);
   const [intro, setIntro] = useState(() => b.mode === "demo" && localStorage.getItem("riskdesk.intro") !== "hidden");
   const hideIntro = () => { localStorage.setItem("riskdesk.intro", "hidden"); setIntro(false); };
@@ -52,7 +56,16 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
     b.alerts().then(setAlerts); b.customers().then(setPeople); b.cases().then(setCases);
     b.screenings().then((x) => setMatches(x.filter((m) => m.status === "potential_match").length));
   }, [b, version]);
-  const shown = (alerts ?? []).filter((a) => a.status === tab);
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const inTab = (alerts ?? []).filter((a) => a.status === tab);
+  const rank: Record<Priority, number> = { urgent: 0, high: 1, medium: 2 };
+  const shown = inTab
+    .filter((a) => pri === "all" || priority(a) === pri)
+    .filter((a) => !words.length || words.every((w) => `${a.id} ${a.customerId} ${people.get(a.customerId)?.name ?? ""} ${a.hits.map((h) => h.reason).join(" ")}`.toLowerCase().includes(w)))
+    .sort((x, y) => order === "newest" ? +new Date(y.createdAt) - +new Date(x.createdAt)
+      : order === "score" ? y.score - x.score
+      : rank[priority(x)] - rank[priority(y)] || y.score - x.score);
+  const byPri = (p: Priority) => inTab.filter((a) => priority(a) === p).length;
   const current = sel && shown.some((a) => a.id === sel) ? sel : shown[0]?.id ?? null;
   useEffect(() => {
     if (!current) { setDetail(null); return; }
@@ -117,13 +130,30 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
                 </button>
               ))}
             </div>
+            <label className="qsort"><Icon n="arrow-down-up" sm /><span className="vh">Order</span>
+              <select value={order} onChange={(e) => setOrder(e.target.value as typeof order)}>
+                <option value="priority">Priority first</option><option value="newest">Newest first</option><option value="score">Highest score</option>
+              </select>
+            </label>
             {tab === "open" && picked.size > 0 && (
               <button className="primary sm" disabled={!oneCustomer} onClick={() => openCase([...picked])} title={!oneCustomer ? "A case covers one customer" : ""}>
                 Open case from {picked.size}
               </button>
             )}
           </div>
-          {!shown.length ? <Empty>Nothing here.</Empty> : (
+          <div className="qfilter">
+            <label className="qsearch"><Icon n="search" sm /><span className="vh">Filter alerts</span>
+              <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, alert ID or reason" />
+            </label>
+            <div className="seg sm" role="group" aria-label="Priority">
+              {(["all", "urgent", "high", "medium"] as const).map((p) => (
+                <button key={p} type="button" aria-pressed={pri === p} className={pri === p ? "on" : ""} onClick={() => setPri(p)}>
+                  {p === "all" ? "All" : PRIORITY_TEXT[p]}{p !== "all" && <b>{byPri(p)}</b>}
+                </button>
+              ))}
+            </div>
+          </div>
+          {!shown.length ? <Empty>{inTab.length ? <>No alert matches. <button type="button" className="link" onClick={() => { setQ(""); setPri("all"); }}>Clear the filters</button></> : "Nothing here."}</Empty> : (
             <ul className="qitems" onKeyDown={(e) => {
               if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); move(1); }
               if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); move(-1); }
