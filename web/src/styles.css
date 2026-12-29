@@ -308,6 +308,8 @@ button.sm { min-height: 32px; padding: 4px 12px; font-size: 13px; }
 .sevbadge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px 2px 5px; border-radius: 5px; }
 .sevbadge.urgent { background: var(--red-soft); color: var(--red); } .sevbadge.high { background: var(--amber-soft); color: var(--amber); } .sevbadge.medium { background: var(--blue-soft); color: var(--blue); }
 .sevbadge .icon { width: 13px; height: 13px; }
+.sevwrap { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.sevwhy { font-size: 12px; font-weight: 400; color: var(--ink3); letter-spacing: 0; text-transform: none; }
 .qpreview { position: sticky; top: 76px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
 .qpreview .empty { border: 0; padding: 40px 10px; }
 .pv-head { display: flex; gap: 14px; align-items: center; margin-bottom: 6px; }

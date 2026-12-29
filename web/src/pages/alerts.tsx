@@ -18,9 +18,23 @@ export const priority = (a: Alert): Priority =>
   : a.score >= 60 || a.hits.some((h) => h.severity === "high" || h.ruleId === "high_risk_country") ? "high"
   : "medium";
 export const PRIORITY_TEXT: Record<Priority, string> = { urgent: "Urgent", high: "High", medium: "Medium" };
-export const SevBadge = ({ a }: { a: Alert }) => {
+// Why an alert got its priority, in a few words, so two alerts with the same score but different
+// priorities don't look like a mistake.
+export const priorityWhy = (a: Alert): string =>
+  a.decision === "block" ? "payment held"
+  : a.score >= 80 ? "score 80 or more"
+  : a.score >= 60 ? "score 60 or more"
+  : a.hits.some((h) => h.ruleId === "high_risk_country") ? "high-risk country"
+  : a.hits.some((h) => h.severity === "high") ? "a high-weight rule fired"
+  : "score 40 to 59";
+export const SevBadge = ({ a, why = false }: { a: Alert; why?: boolean }) => {
   const s = priority(a);
-  return <span className={`sevbadge ${s}`}><Icon n={s === "urgent" ? "triangle-alert" : s === "high" ? "circle-alert" : "info"} sm />{PRIORITY_TEXT[s]}</span>;
+  return (
+    <span className="sevwrap" title={`${PRIORITY_TEXT[s]} priority: ${priorityWhy(a)}`}>
+      <span className={`sevbadge ${s}`}><Icon n={s === "urgent" ? "triangle-alert" : s === "high" ? "circle-alert" : "info"} sm />{PRIORITY_TEXT[s]}</span>
+      {why && <span className="sevwhy">{priorityWhy(a)}</span>}
+    </span>
+  );
 };
 
 export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
@@ -125,7 +139,7 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
                       onDoubleClick={() => go(`/alert/${a.id}`)}>
                       <Score v={a.score} sev={priority(a)} />
                       <span className="qtext">
-                        <span className="qtop"><b>{c?.name ?? a.customerId}</b><SevBadge a={a} />{a.decision === "block" && <span className="pill d-block"><Icon n="lock" sm />Held</span>}</span>
+                        <span className="qtop"><b>{c?.name ?? a.customerId}</b><SevBadge a={a} why={a.decision !== "block"} />{a.decision === "block" && <span className="pill d-block"><Icon n="lock" sm />Held</span>}</span>
                         <span className="qwhy">{a.hits[0]?.reason}{a.hits.length > 1 && <em> +{a.hits.length - 1} more</em>}</span>
                       </span>
                       <span className="qwhen">{ago(a.createdAt, b.asOf)}</span>
@@ -143,7 +157,7 @@ export function QueuePage({ b, me, go, version, refresh, toast }: PageProps) {
               <div className="pv-head">
                 <Score v={d.alert.score} sev={priority(d.alert)} />
                 <div>
-                  <h2 className="pv-title">{dc?.name ?? d.alert.customerId} <SevBadge a={d.alert} /></h2>
+                  <h2 className="pv-title">{dc?.name ?? d.alert.customerId} <SevBadge a={d.alert} why /></h2>
                   <p className="muted">{d.alert.id} · {d.alert.customerId}{dc?.riskTier === "high" ? " · high-risk customer" : ""} · raised {when(d.alert.createdAt)} UTC</p>
                 </div>
               </div>
@@ -211,7 +225,7 @@ export function AlertPage({ b, me, go, id, version, refresh, toast }: PageProps 
     <>
       <div className="page-head">
         <a className="back" href="#/queue"><Icon n="chevron-left" sm />Alerts</a>
-        <h1>{c?.name ?? a.customerId} <SevBadge a={a} /> <Decision d={a.decision} /> <Status s={a.status} /></h1>
+        <h1>{c?.name ?? a.customerId} <SevBadge a={a} why /> <Decision d={a.decision} /> <Status s={a.status} /></h1>
         <p>{a.id} · {a.customerId} · raised {when(a.createdAt)} UTC</p>
       </div>
       <section className="decide" aria-label="Decision">
