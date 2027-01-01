@@ -18,6 +18,14 @@ describe("structuring", () => {
   });
 });
 
+it("thresholds are in the reporting currency, whatever the payment's own", () => {
+  const yen = (at: Date) => tx("deposit", 9_500, at, { currency: "JPY", baseAmount: 58.9 });
+  expect(rule("structuring").evaluate(ctx(yen(T0), [yen(min(-100)), yen(min(-50))]))).toBeNull();
+  const pounds = (at: Date) => tx("deposit", 8_000, at, { currency: "GBP", baseAmount: 9_200 });
+  expect(rule("structuring").evaluate(ctx(pounds(T0), [pounds(min(-100)), pounds(min(-50))]))?.reason)
+    .toBe("3 deposits just under €10,000.00 in 72 hours, €27,600.00 in all.");
+});
+
 describe("rapid movement", () => {
   it("flags money leaving within two hours of arriving", () => {
     const hit = rule("rapid_movement").evaluate(ctx(tx("transfer_out", 4_700, T0, { counterparty: "ACC-9" }), [tx("deposit", 5_000, min(-40))]));
@@ -65,11 +73,13 @@ describe("the engine", () => {
     expect(low).toMatchObject({ score: 60, decision: "review" });
     const high = scoreTransaction({ ...ctx(tx("deposit", 9_900, T0), h), customer: { ...customer, riskTier: "high" } });
     expect(high).toMatchObject({ score: 75, decision: "review" });
-    expect(scoreTransaction(ctx(tx("deposit", 50, T0)))).toEqual({ score: 0, decision: "allow", hits: [] });
+    expect(scoreTransaction(ctx(tx("deposit", 50, T0)))).toEqual({ score: 0, decision: "allow", hits: [], failedRules: [] });
   });
-  it("keeps going when a rule throws", () => {
+  it("keeps going when a rule throws, but doesn't call the payment clean", () => {
     const broken = { ...RULES[0]!, id: "broken", evaluate: () => { throw new Error("boom"); } };
-    expect(scoreTransaction(ctx(tx("deposit", 50, T0)), [broken, ...RULES]).decision).toBe("allow");
+    expect(scoreTransaction(ctx(tx("deposit", 50, T0)), [broken, ...RULES])).toEqual({ score: 0, decision: "review", hits: [], failedRules: ["broken"] });
+    const h = [tx("deposit", 9_500, min(-3000)), tx("deposit", 9_800, min(-1500))];
+    expect(scoreTransaction(ctx(tx("deposit", 9_900, T0), h), [broken, ...RULES])).toMatchObject({ score: 60, failedRules: ["broken"] });
   });
   it("thresholds", () => {
     expect([39, 40, 79, 80].map(decide)).toEqual(["allow", "review", "review", "block"]);

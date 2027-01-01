@@ -57,7 +57,6 @@ export async function demoBackend(url = "./demo.json"): Promise<Backend> {
   let clock = new Date(d.asOf);
   let n = 500;
   const svc = new Service(repo, { now: () => (clock = new Date(clock.getTime() + 60_000)), id: (p) => `${p}-${++n}`, watchlist: d.watchlist as ListEntry[] });
-  const allowed = d.latencies.length - d.alerts.length;
   return {
     mode: "demo",
     asOf: new Date(d.asOf),
@@ -65,7 +64,7 @@ export async function demoBackend(url = "./demo.json"): Promise<Backend> {
       { name: "Maya Okafor", role: "analyst" }, { name: "Dev Ahn", role: "analyst" },
       { name: "Ola Berg", role: "lead" }, { name: "Sam Reyes", role: "lead" },
     ],
-    customers: async () => new Map(d.customers.map((c: Customer) => [c.id, c])),
+    customers: async () => new Map((await repo.listCustomers()).map((c) => [c.id, c])),
     alerts: () => repo.listAlerts(),
     alert: async (id) => {
       const a = await repo.getAlert(id);
@@ -96,8 +95,7 @@ export async function demoBackend(url = "./demo.json"): Promise<Backend> {
     audit: (f) => repo.auditLog(f),
     rules: async () => d.rules,
     telemetry: async () => ({
-      latencies: d.latencies, scored: d.latencies.length,
-      decisions: { allow: allowed, review: d.alerts.filter((a: Alert) => a.decision === "review").length, block: d.alerts.filter((a: Alert) => a.decision === "block").length },
+      latencies: d.latencies, scored: d.latencies.length, decisions: d.decisions,
     }),
     openCase: (ids, as) => svc.openCase(ids, as),
     note: (id, as, text) => svc.addNote(id, as, text),
@@ -133,7 +131,7 @@ export function httpBackend(base: string, token: string, me: Actor): Backend {
     related: async () => [],
     cases: () => call("/v1/cases"),
     case: async (id) => (await call<Case[]>("/v1/cases")).find((c) => c.id === id) ?? null,
-    screenings: async () => [],
+    screenings: () => call("/v1/screenings"),
     audit: (f) => call(`/v1/audit?${new URLSearchParams(f as Record<string, string>)}`),
     rules: () => call("/v1/rules"),
     telemetry: async () => null,

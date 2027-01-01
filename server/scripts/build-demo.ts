@@ -1,4 +1,4 @@
-// Builds the demo console's data: made-up customers and two weeks of transactions with
+// Builds the demo console's data: made-up customers and four weeks of transactions with
 // fraud and money-laundering patterns planted in ordinary activity, run through the real
 // rules and workflow, with every span recorded. Run: npm run demo -- ../web/public/demo.json
 
@@ -132,10 +132,12 @@ const brendan = add({ id: "C0121", name: "Brendan Kehoe", country: "IE", created
 const selim = add({ id: "C0122", name: "Selim Aydin", country: "AT", riskTier: "high", createdAt: new Date("2024-06-30") });
 const pair = ["C0123", "C0124", "C0125"].map((id, i) => add({ id, name: ["Toma Rusu", "Ilie Rusu", "Dana Pop"][i]!, country: "RO", createdAt: new Date("2026-12-19") }));
 for (const c of [...customers.slice(0, 101), sofia, jonah, hanne, selim]) {
+  // Brendan's account is the quiet one (15), so his draws happen but nothing is recorded.
+  const record = c === brendan ? () => {} : ordinary;
   for (let d = 15; d <= 28; d++) {
     const n = Math.floor(between(0, 3));
-    for (let k = 0; k < n; k++) ordinary(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
-    if (rnd() < 0.12) ordinary(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: `ACC-${c.id}-p1` });
+    for (let k = 0; k < n; k++) record(c, "card_charge", between(4, 120), at(d, 8 + Math.floor(rnd() * 13), Math.floor(rnd() * 60)), { counterparty: `MERCHANT-${Math.floor(rnd() * 40)}` });
+    if (rnd() < 0.12) record(c, "transfer_out", between(20, 400), at(d, 18, Math.floor(rnd() * 60)), { counterparty: `ACC-${c.id}-p1` });
   }
 }
 for (const c of [sofia, jonah, hanne, selim]) for (const month of [8, 9, 10, 11]) {
@@ -187,10 +189,12 @@ for (const c of customers) { const when = c.createdAt > START ? c.createdAt : ST
 
 const traces: Record<string, unknown[]> = {};
 const latencies: number[] = [];
+const decisions = { allow: 0, review: 0, block: 0 };
 for (const x of txs) if (x.createdAt < START) await repo.insertTransaction(x); // history before the window
 for (const x of txs.filter((t) => t.createdAt >= START)) on(x.createdAt, async () => {
   exporter.reset();
   const r = await svc.ingest(x);
+  decisions[r.decision]++;
   await provider.forceFlush();
   const root = exporter.getFinishedSpans().find((s) => s.name === "ingest transaction");
   if (root) latencies.push(+(root.duration[0] * 1e3 + root.duration[1] / 1e6).toFixed(3));
@@ -290,6 +294,7 @@ const out = {
   audit: repo.audit,
   traces,
   latencies,
+  decisions,
   rules: RULES.map(({ evaluate: _e, ...r }) => ({ ...r, hits: [...repo.alerts.values()].filter((a) => a.hits.some((h) => h.ruleId === r.id)).length })),
   watchlist: list.entries,
 };

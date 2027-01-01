@@ -32,9 +32,10 @@ The [demo console](https://csjony.github.io/riskdesk/) runs the real rules and w
 
 **What it shows, in 30 seconds**
 
-- Fraud and AML as an engineering problem: explainable rules over a customer's context (90-day history, the device's other users, the payee's other payers), scored in one database round trip per lookup with indexes built for exactly those queries.
-- Controls a regulator expects, enforced in code and in the database: maker-checker closures (a `CHECK` constraint refuses a self-approved case), lead-only confirmation of sanctions matches, a reason on every decision, and an audit log the database won't let anyone edit.
-- Sanctions and PEP screening that survives how names really arrive: accents, transliterations, reordered names, titles and company suffixes, with date of birth and country moving the score.
+- Fraud and AML as an engineering problem: explainable rules over a customer's context (90-day history, the device's other users, the payee's other payers), with everything about other customers counted in the database on indexes built for exactly those queries.
+- The cases a payments system really meets: a retried request gets its first answer, one customer's payments are scored in turn so a pattern can't slip through by arriving all at once, and a payment that was stopped doesn't make its payee a trusted one.
+- Controls a regulator expects, enforced in code and in the database: maker-checker closures (a `CHECK` constraint refuses a case approved by its proposer, or never proposed), lead-only confirmation of sanctions matches, a reason on every decision, and an audit log the database won't let anyone edit.
+- Sanctions and PEP screening that survives how names really arrive: accents, Cyrillic and Greek, transliterations, reordered names, titles and company suffixes, with date of birth and country moving the score. A name in a script it can't read goes to a person, never to "clear".
 - Observability you can see working: a span per rule, a decision on every trace, scoring latency and rule-hit metrics, and a CI job that starts the stack and checks the trace reached Jaeger and the metrics reached Prometheus.
 
 **Code worth reading**
@@ -45,8 +46,8 @@ The [demo console](https://csjony.github.io/riskdesk/) runs the real rules and w
 | [`server/src/service.ts`](server/src/service.ts) | The workflow: alerts, cases, maker-checker, screening review, audit in the same transaction |
 | [`server/src/screening.ts`](server/src/screening.ts) | Name normalisation and Jaro-Winkler matching, whole-name and token by token |
 | [`server/src/audit.ts`](server/src/audit.ts) | The hash chain and its verifier, shared by the server and the browser |
-| [`server/migrations/001_init.sql`](server/migrations/001_init.sql) | Indexes for the context queries, the four-eyes constraint, the append-only trigger |
-| [`server/src/pg-repo.ts`](server/src/pg-repo.ts) | Context loading and audit appends serialised with an advisory lock |
+| [`server/migrations`](server/migrations) | Indexes for the context queries, the four-eyes constraint, the append-only triggers |
+| [`server/src/pg-repo.ts`](server/src/pg-repo.ts) | Context loading, row locks, and audit appends serialised with an advisory lock |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | The `observability` job: compose up, score, then query Jaeger and Prometheus |
 
 ## What it catches
@@ -64,7 +65,7 @@ The [demo console](https://csjony.github.io/riskdesk/) runs the real rules and w
 | Unusually many transactions | 6+ payments in 10 minutes or 15 in an hour | Bots, takeover |
 | Dormant account, then a large payment | 60 idle days, then 10 times the usual amount | AML: dormant reactivation |
 
-Scores add up: 40 sends a transaction to review and 80 blocks it, and a high-risk customer adds 15. A rule that throws is recorded as an error span and the others still run.
+Scores add up: 40 sends a transaction to review and 80 blocks it, and a high-risk customer adds 15. Thresholds are in euros; other currencies are converted with `RISKDESK_RATES`, and one without a rate is refused. A rule that throws is recorded and the others still run, but the payment goes to review, because nobody can say it was clean.
 
 ## The workflow
 
@@ -72,7 +73,7 @@ Scores add up: 40 sends a transaction to review and 80 blocks it, and a high-ris
 2. **Case.** An analyst groups one customer's alerts into a case. Priority comes from the top score, and so does the deadline: a day for high, three for medium, a week for low.
 3. **Proposal.** The analyst records what they found and proposes an outcome: false positive, fraud confirmed, report filed or customer contacted, always with a reason.
 4. **Approval.** A lead who didn't propose it approves, or sends it back saying what's missing. The application checks this, and the database checks it again.
-5. **Screening.** Customers are screened at onboarding. A potential match stays open until someone reviews it; only a lead can confirm one, because that freezes the relationship.
+5. **Screening.** Customers are screened at onboarding and when their name, date of birth or country changes. While a sanctions match is open, their payments go to review. Only a lead can confirm one; from then on every payment is blocked, until another lead lifts the freeze. A confirmed politically exposed person isn't stopped but becomes a high-risk customer.
 
 Every step is an audit entry written in the same transaction as the change, so a failed change leaves no entry and a written entry always has its change.
 
@@ -81,7 +82,9 @@ Every step is an audit entry written in the same transaction as the change, so a
 ```bash
 docker compose up --build
 # API on :8080, Jaeger on :16686, Prometheus on :9090
-docker compose exec db psql -U riskdesk -c "insert into customers values ('c1','Ana Ruiz','ES',null,now(),'low',false)"
+curl -s -X PUT localhost:8080/v1/customers/c1 -H 'authorization: Bearer local-ingest-token' -H 'content-type: application/json' \
+  -d '{"name":"Ana Ruiz","country":"ES"}'
+# {"id":"c1","riskTier":"low","screening":"clear"}
 for a in 9400 9700 9900; do
   curl -s localhost:8080/v1/transactions -H 'authorization: Bearer local-ingest-token' -H 'content-type: application/json' \
     -d "{\"id\":\"t$a\",\"customerId\":\"c1\",\"kind\":\"deposit\",\"amount\":$a,\"currency\":\"EUR\"}"
@@ -95,13 +98,16 @@ The console on your machine: `cd server && npm ci && npm run demo -- ../web/publ
 
 | Method and path | Who | Does |
 | --- | --- | --- |
-| `POST /v1/transactions` | ingest token | Scores and stores a transaction; answers the decision, score and reasons |
+| `PUT /v1/customers/:id` | ingest token | Adds or updates a customer, and screens a new name |
+| `POST /v1/customers/:id/profile-changes` | ingest token | A password, email or phone change, for the takeover rule |
+| `POST /v1/transactions` | ingest token | Scores and stores a transaction; answers the decision, score, reasons and any hold. The same id again gets the same answer |
 | `GET /v1/alerts`, `GET /v1/alerts/:id` | analyst, lead | The queue, and an alert with its transactions |
 | `POST /v1/cases` | analyst, lead | Opens a case from one customer's open alerts |
 | `POST /v1/cases/:id/notes`, `/assign`, `/propose` | analyst, lead | Works the case |
 | `POST /v1/cases/:id/decision` | lead, not the proposer | Approves the closure or sends it back |
 | `POST /v1/customers/:id/screen`, `POST /v1/screenings/:id/review` | analyst, lead (confirm: lead) | Screening and its review |
-| `GET /v1/audit`, `GET /v1/audit/verify` | analyst, lead | The log, and a check of the whole chain |
+| `POST /v1/customers/:id/unfreeze` | lead, not the one who confirmed | Lifts a freeze |
+| `GET /v1/audit`, `GET /v1/audit/verify` | analyst, lead | The log, and a check of the whole chain. It answers with the last entry's number and hash; note them elsewhere and send them back as `?seq=&hash=`, and a log cut short or rewritten since then is caught too |
 
 Callers send a bearer token; the server holds only SHA-256 hashes, configured as `RISKDESK_TOKENS=name:role:hash,...`, and compares them in constant time. Request bodies are validated with Zod, and the authorization header is redacted from logs.
 
@@ -113,10 +119,11 @@ Callers send a bearer token; the server holds only SHA-256 hashes, configured as
 | --- | --- | --- |
 | `riskdesk.transactions.scored` | counter | `decision` |
 | `riskdesk.rule.hits` | counter | `rule` |
+| `riskdesk.rule.errors` | counter | `rule` |
 | `riskdesk.scoring.duration` | histogram, ms | |
 | `riskdesk.cases.closed` | counter | `disposition` |
 
-The compose stack sends them through an OpenTelemetry Collector to Jaeger and Prometheus. [`ops/alerts.yml`](ops/alerts.yml) has alerting rules for slow scoring, a jump in the review rate and a rule that has gone silent for a week. With `OTEL_EXPORTER_OTLP_ENDPOINT` unset, telemetry is off.
+The compose stack sends them through an OpenTelemetry Collector to Jaeger and Prometheus. [`ops/alerts.yml`](ops/alerts.yml) has alerting rules for slow scoring, a jump in the review rate, a rule that throws and a rule that has gone silent for a week. With `OTEL_EXPORTER_OTLP_ENDPOINT` unset, telemetry is off.
 
 ## Tests
 
@@ -126,7 +133,7 @@ TEST_DATABASE_URL=postgres://... npm test               # the workflow again on 
 cd ../web && npm test                                    # the console, rendered on the demo data
 ```
 
-The workflow tests run on both stores, so the in-memory store and PostgreSQL behave the same. The PostgreSQL-only tests show the audit table refusing updates and deletes, the chain staying intact under 20 concurrent appends, and the database refusing a self-approved closure. The console tests work a case through as an analyst and then a lead, and change an audit entry to check the verifier catches it. CI also opens every page at desktop and phone width and fails if axe finds a serious or critical accessibility issue.
+The workflow tests run on both stores, so the in-memory store and PostgreSQL behave the same. They cover retries, payments and analysts arriving at the same moment, and a freeze from match to lifting. The PostgreSQL-only tests show the audit table refusing updates, deletes and truncation, the chain staying intact under 20 concurrent appends, and the database refusing a closure without a proposal and a second person. The console tests work a case through as an analyst and then a lead, and change an audit entry to check the verifier catches it. CI also opens every page at desktop and phone width and fails if axe finds a serious or critical accessibility issue.
 
 ## Layout
 
@@ -146,6 +153,12 @@ server/
 web/               the review console (React, Vite)
 ops/               collector, Prometheus and alert rules
 ```
+
+## Known limits
+
+- A payment that arrives late is scored on what was known at its own time, and the payments after it aren't scored again.
+- Payments of different customers are scored in parallel, so the fifth payer of a mule account can be missed if all five pay within the same few milliseconds; the sixth is caught.
+- Screening compares against the whole list in memory, which suits tens of thousands of entries, not millions.
 
 ## What I'd add next
 

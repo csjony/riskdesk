@@ -10,6 +10,9 @@ groups:
         expr: sum(rate(riskdesk_transactions_scored_total{decision!="allow"}[1h])) / sum(rate(riskdesk_transactions_scored_total[1h])) > 0.05
         for: 30m
         annotations: { summary: "Over 5% of transactions going to review; a rule may be misfiring or an attack is under way" }
+      - alert: RuleFailing
+        expr: sum by (rule) (increase(riskdesk_rule_errors_total[5m])) > 0
+        annotations: { summary: "A rule is throwing; payments it would have cleared are going to review until it's fixed" }
       - alert: RuleSilent
         expr: sum by (rule) (increase(riskdesk_rule_hits_total[7d])) == 0
         annotations: { summary: "A rule hasn't fired in a week; check its thresholds or the data feeding it" }

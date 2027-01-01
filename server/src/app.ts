@@ -3,11 +3,15 @@ import { z } from "zod";
 import { authenticate, type TokenEntry } from "./auth.js";
 import { RULES } from "./rules/index.js";
 import type { Repo } from "./repo.js";
-import { Conflict, Forbidden, NotFound, Service, type Actor } from "./service.js";
+import { Conflict, Forbidden, NotFound, Service, Unprocessable, type Actor } from "./service.js";
 
+const Id = z.string().min(1).max(64);
+const When = z.iso.datetime({ offset: true }).transform((s) => new Date(s))
+  // A rule looks back from a payment's own time, so a date far ahead would hide everything that follows it.
+  .refine((d) => d.getTime() <= Date.now() + 5 * 60_000, "is in the future");
 const TxBody = z.object({
-  id: z.string().min(1).max(64),
-  customerId: z.string().min(1),
+  id: Id,
+  customerId: Id,
   kind: z.enum(["deposit", "withdrawal", "transfer_out", "transfer_in", "card_charge"]),
   amount: z.number().positive().max(1e10).multipleOf(0.01),
   currency: z.string().regex(/^[A-Z]{3}$/),
@@ -16,7 +20,13 @@ const TxBody = z.object({
   deviceId: z.string().max(128).nullable().default(null),
   ip: z.union([z.ipv4(), z.ipv6()]).nullable().default(null),
   status: z.enum(["completed", "declined"]).default("completed"),
-  createdAt: z.coerce.date().default(() => new Date()),
+  createdAt: When.default(() => new Date()),
+});
+const CustomerBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  country: z.string().regex(/^[A-Z]{2}$/),
+  dob: z.iso.date().optional(),
+  riskTier: z.enum(["low", "medium", "high"]).optional(),
 });
 const Disposition = z.enum(["false_positive", "fraud_confirmed", "report_filed", "customer_contacted"]);
 
@@ -34,7 +44,9 @@ export function buildApp(repo: Repo, svc: Service, tokens: TokenEntry[]) {
   });
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof z.ZodError) return reply.code(400).send({ error: "invalid request", issues: err.issues.map((i) => ({ path: i.path.join("."), message: i.message })) });
-    if (err instanceof Forbidden || err instanceof NotFound || err instanceof Conflict) return reply.code(err.status).send({ error: err.message });
+    if (err instanceof Forbidden || err instanceof NotFound || err instanceof Conflict || err instanceof Unprocessable) return reply.code(err.status).send({ error: err.message });
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return reply.code(status).send({ error: (err as Error).message }); // malformed JSON, a body too large
     app.log.error(err);
     return reply.code(500).send({ error: "internal error" });
   });
@@ -44,14 +56,33 @@ export function buildApp(repo: Repo, svc: Service, tokens: TokenEntry[]) {
     return req.who;
   };
 
+  const ingest = (req: FastifyRequest) => {
+    if (req.who?.role !== "ingest") throw new Forbidden("an ingest token is needed");
+    return req.who.name;
+  };
+  const idOf = (req: FastifyRequest) => Id.parse((req.params as { id: string }).id);
+
   app.get("/healthz", async () => ({ ok: true }));
+
+  // The customer system keeps customers up to date here. A new one, or a new name, is screened at once.
+  app.put("/v1/customers/:id", async (req, reply) => {
+    const who = ingest(req);
+    const { customer, screening } = await svc.saveCustomer({ id: idOf(req), ...CustomerBody.parse(req.body) }, who);
+    return reply.code(200).send({ id: customer.id, riskTier: customer.riskTier, screening: screening?.status ?? "unchanged" });
+  });
+  app.post("/v1/customers/:id/profile-changes", async (req, reply) => {
+    ingest(req);
+    const b = z.object({ kind: z.enum(["password_reset", "email_change", "phone_change"]), at: When.default(() => new Date()) }).parse(req.body);
+    await svc.profileChanged(idOf(req), b.kind, b.at);
+    return reply.code(204).send();
+  });
 
   // Called by the payments system for every transaction; answers allow, review or block.
   app.post("/v1/transactions", async (req, reply) => {
-    if (req.who?.role !== "ingest") throw new Forbidden("an ingest token is needed");
-    const t = TxBody.parse(req.body);
-    const r = await svc.ingest(t);
-    return reply.code(201).send({ decision: r.decision, score: r.score, alertId: r.alertId, rules: r.hits.map((h) => ({ id: h.ruleId, reason: h.reason })) });
+    ingest(req);
+    const r = await svc.ingest(TxBody.parse(req.body));
+    return reply.code(201).send({ decision: r.decision, score: r.score, alertId: r.alertId, hold: r.hold,
+      rules: r.hits.map((h) => ({ id: h.ruleId, reason: h.reason })), failedRules: r.failedRules });
   });
 
   app.get("/v1/alerts", async (req) => {
@@ -75,7 +106,11 @@ export function buildApp(repo: Repo, svc: Service, tokens: TokenEntry[]) {
     return reply.code(201).send(await svc.openCase(b.alertIds, reviewer(req)));
   });
   app.post("/v1/cases/:id/notes", async (req) => svc.addNote((req.params as { id: string }).id, reviewer(req), z.object({ text: z.string().min(1).max(4000) }).parse(req.body).text));
-  app.post("/v1/cases/:id/assign", async (req) => svc.assign((req.params as { id: string }).id, reviewer(req), z.object({ to: z.string().min(1) }).parse(req.body).to));
+  const team = new Set(tokens.filter((t) => t.role !== "ingest").map((t) => t.name));
+  app.post("/v1/cases/:id/assign", async (req) => {
+    const { to } = z.object({ to: z.string().refine((n) => team.has(n), "is nobody on the team") }).parse(req.body);
+    return svc.assign((req.params as { id: string }).id, reviewer(req), to);
+  });
   app.post("/v1/cases/:id/propose", async (req) => {
     const b = z.object({ disposition: Disposition, reason: z.string().min(1).max(4000) }).parse(req.body);
     return svc.propose((req.params as { id: string }).id, reviewer(req), b.disposition, b.reason);
@@ -85,6 +120,11 @@ export function buildApp(repo: Repo, svc: Service, tokens: TokenEntry[]) {
     return svc.decide((req.params as { id: string }).id, reviewer(req), b.approve, b.reason);
   });
 
+  app.get("/v1/screenings", async (req) => { reviewer(req); return repo.listScreenings(); });
+  app.post("/v1/customers/:id/unfreeze", async (req) => {
+    const b = z.object({ reason: z.string().min(1).max(4000) }).parse(req.body);
+    return svc.unfreeze(idOf(req), reviewer(req), b.reason);
+  });
   app.get("/v1/customers/:id/screenings", async (req) => { reviewer(req); return repo.listScreenings((req.params as { id: string }).id); });
   app.post("/v1/customers/:id/screen", async (req) => {
     const who = reviewer(req);
@@ -106,7 +146,12 @@ export function buildApp(repo: Repo, svc: Service, tokens: TokenEntry[]) {
     reviewer(req);
     return repo.auditLog(z.object({ entity: z.string().optional(), entityId: z.string().optional() }).parse(req.query));
   });
-  app.get("/v1/audit/verify", async (req) => { reviewer(req); return svc.verifyAudit(); });
+  // Keep the head it answers with somewhere else, and send it as ?seq=&hash= next time.
+  app.get("/v1/audit/verify", async (req) => {
+    reviewer(req);
+    const noted = z.object({ seq: z.coerce.number().int().positive(), hash: z.string().regex(/^[0-9a-f]{64}$/) });
+    return svc.verifyAudit(Object.keys(req.query as object).length ? noted.parse(req.query) : undefined);
+  });
 
   return app;
 }

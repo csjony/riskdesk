@@ -35,6 +35,29 @@ describe("API", () => {
     expect(r.json().issues.map((i: { path: string }) => i.path).sort()).toEqual(["amount", "currency"]);
   });
 
+  it("takes customers and profile changes from the customer system, and holds a payment it has reason to", async () => {
+    const put = (who: string, payload: object) => app.inject({ method: "PUT", url: "/v1/customers/c2", headers: as(who), payload });
+    expect((await put("maya", { name: "Bo Lind", country: "SE" })).statusCode).toBe(403);
+    expect((await put("ingest", { name: "Bo Lind", country: "Sweden" })).statusCode).toBe(400);
+    expect((await put("ingest", { name: "Bo Lind", country: "SE" })).json()).toEqual({ id: "c2", riskTier: "low", screening: "clear" });
+    expect((await put("ingest", { name: "Bo Lind", country: "SE" })).json()).toMatchObject({ screening: "unchanged" });
+    expect((await post("/v1/customers/c2/profile-changes", "ingest", { kind: "email_change" })).statusCode).toBe(204);
+    expect((await post("/v1/customers/c404/profile-changes", "ingest", { kind: "email_change" })).statusCode).toBe(404);
+    const r = await post("/v1/transactions", "ingest", { id: "p1", customerId: "c2", kind: "transfer_out", amount: 700, currency: "EUR", counterparty: "ACC-1" });
+    expect(r.json()).toMatchObject({ decision: "review", hold: null, failedRules: [], rules: [{ id: "account_takeover" }] });
+  });
+
+  it("answers a caller's mistakes as theirs, not as a server error", async () => {
+    const t = { id: "t9", customerId: "c1", kind: "deposit", amount: 10, currency: "EUR" };
+    expect((await post("/v1/transactions", "ingest", { ...t, createdAt: "2099-01-01T00:00:00Z" })).statusCode).toBe(400);
+    expect((await post("/v1/transactions", "ingest", { ...t, currency: "JPY" })).statusCode).toBe(422);
+    expect((await post("/v1/transactions", "ingest", t)).statusCode).toBe(201);
+    expect((await post("/v1/transactions", "ingest", t)).statusCode).toBe(201); // a retry
+    expect((await post("/v1/transactions", "ingest", { ...t, amount: 11 })).statusCode).toBe(409);
+    const broken = await app.inject({ method: "POST", url: "/v1/transactions", headers: { ...as("ingest"), "content-type": "application/json" }, payload: "{" });
+    expect(broken.statusCode).toBe(400);
+  });
+
   it("scores a transaction, then an analyst works the alert through a case", async () => {
     const base = { customerId: "c1", kind: "deposit", currency: "EUR" };
     for (const [i, amount] of [9_400, 9_700, 9_900].entries()) {
@@ -47,11 +70,13 @@ describe("API", () => {
     expect(detail.transactions).toHaveLength(3);
 
     const c = (await post("/v1/cases", "maya", { alertIds: [alert.id] })).json();
+    expect((await post(`/v1/cases/${c.id}/assign`, "maya", { to: "nobody" })).statusCode).toBe(400);
     expect((await post(`/v1/cases/${c.id}/propose`, "maya", { disposition: "nope", reason: "x" })).statusCode).toBe(400);
     expect((await post(`/v1/cases/${c.id}/propose`, "maya", { disposition: "report_filed", reason: "Structuring." })).statusCode).toBe(200);
     expect((await post(`/v1/cases/${c.id}/decision`, "maya", { approve: true })).statusCode).toBe(403);
     expect((await post(`/v1/cases/${c.id}/decision`, "ola", { approve: true })).json()).toMatchObject({ status: "closed" });
-    expect((await app.inject({ url: "/v1/audit/verify", headers: as("ola") })).json()).toEqual({ ok: true, count: 4 });
+    expect((await app.inject({ url: "/v1/audit/verify", headers: as("ola") })).json()).toMatchObject({ ok: true, count: 4 });
+    expect((await app.inject({ url: `/v1/audit/verify?seq=9&hash=${"a".repeat(64)}`, headers: as("ola") })).json()).toMatchObject({ ok: false, reason: "entries at the end are missing" });
     expect((await post("/v1/cases/CASE-404/notes", "maya", { text: "x" })).statusCode).toBe(404);
   });
 

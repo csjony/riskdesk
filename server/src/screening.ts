@@ -32,11 +32,24 @@ export interface Match {
 const TITLES = new Set(["mr", "mrs", "ms", "dr", "prof", "sir", "sheikh", "the", "hon", "jr", "sr"]);
 const SUFFIXES = new Set(["ltd", "limited", "llc", "inc", "corp", "co", "gmbh", "sa", "plc", "bv", "holdings", "group"]);
 
+// Letters that don't come apart into a plain letter and an accent, then Greek and Cyrillic the way
+// passports usually spell them. The fuzzy comparison absorbs the differences between standards.
+const LETTERS = new Map(Object.entries({
+  ł: "l", ø: "o", đ: "d", ð: "d", þ: "th", ß: "ss", æ: "ae", œ: "oe", ı: "i", ħ: "h", ŋ: "n",
+  α: "a", β: "v", γ: "g", δ: "d", ε: "e", ζ: "z", η: "i", θ: "th", ι: "i", κ: "k", λ: "l", μ: "m", ν: "n", ξ: "x", ο: "o", π: "p", ρ: "r",
+  σ: "s", ς: "s", τ: "t", υ: "y", φ: "f", χ: "ch", ψ: "ps", ω: "o",
+  а: "a", б: "b", в: "v", г: "g", ґ: "g", д: "d", ђ: "dj", е: "e", є: "ie", ж: "zh", з: "z", и: "i", і: "i", ј: "j", к: "k", л: "l", љ: "lj",
+  м: "m", н: "n", њ: "nj", о: "o", п: "p", р: "r", с: "s", т: "t", ћ: "c", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", џ: "dz", ш: "sh", щ: "shch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "iu", я: "ia",
+}));
+
+const fold = (name: string) => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ου", "ou").replace(/[^\x00-\x7f]/g, (c) => LETTERS.get(c) ?? c);
+
+/** True if the matcher can read every letter. Chinese or Arabic, for one, it can't: no match there means nothing. */
+export const readable = (name: string) => /[a-z]/.test(fold(name)) && !/[^a-z\P{L}]/u.test(fold(name));
+
 export function normalise(name: string): string[] {
-  return name
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
+  return fold(name)
     .replace(/[^a-z0-9\s]/g, " ")
     .split(/\s+/)
     .filter((t) => t && !TITLES.has(t) && !SUFFIXES.has(t))

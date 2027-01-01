@@ -10,7 +10,8 @@ function chain(n: number): AuditEntry[] {
 }
 
 it("a sealed chain verifies", () => {
-  expect(verify(chain(5))).toEqual({ ok: true, count: 5 });
+  const c = chain(5);
+  expect(verify(c)).toEqual({ ok: true, count: 5, head: { seq: 5, hash: c[4]!.hash } });
 });
 
 it("editing, removing or reordering an entry is detected", () => {
@@ -22,6 +23,19 @@ it("editing, removing or reordering an entry is detected", () => {
   const swapped = chain(3);
   const resealed = [swapped[0]!, seal({ ...swapped[1]!, prevHash: "f".repeat(64) }), swapped[2]!];
   expect(verify(resealed)).toMatchObject({ ok: false, brokenAt: 2 });
+});
+
+it("a head noted earlier shows that the end was cut off, or the whole log rewritten", () => {
+  const all = chain(5);
+  const noted = { seq: 4, hash: all[3]!.hash };
+  expect(verify(all, noted)).toMatchObject({ ok: true });
+  // Without the note, a shorter chain is a perfectly good chain.
+  expect(verify(all.slice(0, 3))).toMatchObject({ ok: true, count: 3 });
+  expect(verify(all.slice(0, 3), noted)).toEqual({ ok: false, brokenAt: 4, reason: "entries at the end are missing" });
+  const forged: AuditEntry[] = [];
+  for (const e of all) forged.push(seal({ ...e, actor: "someone else", prevHash: forged.at(-1)?.hash ?? GENESIS }));
+  expect(verify(forged)).toMatchObject({ ok: true });
+  expect(verify(forged, noted)).toMatchObject({ ok: false, brokenAt: 4 });
 });
 
 it("key order in the data doesn't change the hash", () => {

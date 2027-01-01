@@ -18,7 +18,10 @@ if (process.env.OTEL_EXPORTER_OTLP_ENDPOINT) {
     instrumentations: [getNodeAutoInstrumentations({ "@opentelemetry/instrumentation-fs": { enabled: false }, "@opentelemetry/instrumentation-dns": { enabled: false } })],
   });
   sdk.start();
-  const stop = () => sdk.shutdown().finally(() => process.exit(0));
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
+  // main.ts closes the server and the pool first. The last export then gets three seconds: an
+  // unreachable collector mustn't hold up a deploy.
+  process.once("beforeExit", () => {
+    setTimeout(() => process.exit(0), 3_000);
+    void sdk.shutdown().finally(() => process.exit(0));
+  });
 }

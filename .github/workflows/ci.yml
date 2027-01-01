@@ -47,7 +47,8 @@ jobs:
       - run: docker compose up -d --build --wait
       - name: Score transactions through the API
         run: |
-          docker compose exec -T db psql -U riskdesk -c "insert into customers values ('c1','Ana Ruiz','ES',null,now(),'low',false)"
+          curl -fsS -X PUT localhost:8080/v1/customers/c1 -H 'authorization: Bearer local-ingest-token' -H 'content-type: application/json' \
+            -d '{"name":"Ana Ruiz","country":"ES"}' | grep '"screening":"clear"'
           for a in 9400 9700 9900; do
             curl -fsS -X POST localhost:8080/v1/transactions -H 'authorization: Bearer local-ingest-token' -H 'content-type: application/json' \
               -d "{\"id\":\"t$a\",\"customerId\":\"c1\",\"kind\":\"deposit\",\"amount\":$a,\"currency\":\"EUR\"}"

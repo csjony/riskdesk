@@ -1,5 +1,5 @@
 import { GENESIS, seal, type AuditEntry } from "./audit.js";
-import { buildContext, type Alert, type Case, type ProfileChangeKind, type Repo, type Screening } from "./repo.js";
+import { lookup, toContext, type Alert, type Case, type ProfileChangeKind, type Repo, type Result, type Screening } from "./repo.js";
 import type { Customer, Transaction } from "./types.js";
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -7,6 +7,7 @@ const clone = <T>(v: T): T => structuredClone(v);
 export class MemoryRepo implements Repo {
   customers = new Map<string, Customer>();
   txs: Transaction[] = [];
+  results = new Map<string, Result>();
   profile = new Map<string, { kind: ProfileChangeKind; at: Date }[]>();
   alerts = new Map<string, Alert>();
   cases = new Map<string, Case>();
@@ -22,16 +23,31 @@ export class MemoryRepo implements Repo {
   }
   async upsertCustomer(c: Customer) { this.customers.set(c.id, clone(c)); }
   async getCustomer(id: string) { return clone(this.customers.get(id) ?? null); }
+  async lockCustomer(id: string) { return this.getCustomer(id); } // tx() already runs one at a time
+  async saveCustomerStatus(id: string, patch: Pick<Customer, "riskTier" | "pep"> & { frozen: Customer["frozen"] }) {
+    const c = this.customers.get(id);
+    if (c) this.customers.set(id, { ...c, ...clone(patch) });
+  }
   async listCustomers() { return [...this.customers.values()].map(clone); }
   async addProfileChange(customerId: string, kind: ProfileChangeKind, at: Date) {
     this.profile.set(customerId, [...(this.profile.get(customerId) ?? []), { kind, at }]);
   }
-  async insertTransaction(t: Transaction) {
+  async insertTransaction(t: Transaction, result?: Result) {
     if (this.txs.some((x) => x.id === t.id)) throw new Error(`duplicate transaction ${t.id}`);
-    this.txs.push(clone(t));
+    this.txs.push({ ...clone(t), ...(result ? { decision: result.decision } : {}) });
+    if (result) this.results.set(t.id, clone(result));
+  }
+  async setAlertOfResult(id: string, alertId: string) {
+    const r = this.results.get(id);
+    if (r) this.results.set(id, { ...r, alertId });
+  }
+  async getResult(id: string) {
+    const tx = this.txs.find((t) => t.id === id);
+    const result = this.results.get(id);
+    return tx && result ? clone({ tx, result }) : null;
   }
   async getTransactions(ids: string[]) { return this.txs.filter((t) => ids.includes(t.id)).map(clone); }
-  async context(t: Transaction, customer: Customer) { return buildContext(t, customer, this.txs, this.profile.get(t.customerId) ?? []); }
+  async context(t: Transaction, customer: Customer) { return toContext(t, customer, lookup(t, this.txs, this.profile.get(t.customerId) ?? [])); }
   async insertAlert(a: Alert) { this.alerts.set(a.id, clone(a)); }
   async updateAlert(id: string, patch: Partial<Pick<Alert, "status" | "caseId">>) {
     const a = this.alerts.get(id);

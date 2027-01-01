@@ -11,9 +11,13 @@ const REPORTING_THRESHOLD = 10_000;
 export const HIGH_RISK_COUNTRIES = new Set(["KP", "IR", "MM", "SY", "YE", "VE", "HT", "SS"]);
 
 const within = (ctx: Context, ms: number) => ctx.history.filter((t) => ctx.tx.createdAt.getTime() - t.createdAt.getTime() <= ms);
+// Thresholds and totals are in the reporting currency, so 9,500 yen isn't taken for 9,500 euros.
+const value = (t: Transaction) => t.baseAmount ?? t.amount;
+const sum = (ts: Transaction[]) => +ts.reduce((s, t) => s + value(t), 0).toFixed(2);
 const outgoing = (t: Transaction) => t.kind === "withdrawal" || t.kind === "transfer_out";
-// Amounts in a reason carry the transaction's currency, so an analyst never has to guess it.
-const money = (n: number, currency = "EUR") => n.toLocaleString("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const REPORTING_CURRENCY = "EUR";
+// One payment is written in its own currency; totals and thresholds in the reporting currency.
+const money = (n: number, currency = REPORTING_CURRENCY) => n.toLocaleString("en-GB", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
 const countryName = (code: string) => { try { return `${(regionNames.of(code) ?? code).replace(/ \(.*\)$/, "")} (${code})`; } catch { return code; } };
 const median = (xs: number[]) => {
@@ -30,13 +34,13 @@ export const RULES: Rule[] = [
     severity: "high",
     score: 60,
     evaluate(ctx) {
-      const near = (t: Transaction) => t.kind === "deposit" && t.status === "completed" && t.amount >= REPORTING_THRESHOLD * 0.8 && t.amount < REPORTING_THRESHOLD;
+      const near = (t: Transaction) => t.kind === "deposit" && t.status === "completed" && value(t) >= REPORTING_THRESHOLD * 0.8 && value(t) < REPORTING_THRESHOLD;
       if (!near(ctx.tx)) return null;
       const group = [...within(ctx, 72 * HOUR).filter(near), ctx.tx];
       if (group.length < 3) return null;
-      const total = group.reduce((s, t) => s + t.amount, 0);
+      const total = sum(group);
       return {
-        reason: `${group.length} deposits just under ${money(REPORTING_THRESHOLD, ctx.tx.currency)} in 72 hours, ${money(total, ctx.tx.currency)} in all.`,
+        reason: `${group.length} deposits just under ${money(REPORTING_THRESHOLD)} in 72 hours, ${money(total)} in all.`,
         transactionIds: group.map((t) => t.id),
         details: { count: group.length, total },
       };
@@ -53,11 +57,11 @@ export const RULES: Rule[] = [
       if (!outgoing(ctx.tx) || ctx.tx.status !== "completed") return null;
       const recent = within(ctx, 2 * HOUR);
       const inbound = recent.filter((t) => (t.kind === "deposit" || t.kind === "transfer_in") && t.status === "completed");
-      const inTotal = inbound.reduce((s, t) => s + t.amount, 0);
-      const outTotal = recent.filter((t) => outgoing(t) && t.status === "completed").reduce((s, t) => s + t.amount, 0) + ctx.tx.amount;
+      const inTotal = sum(inbound);
+      const outTotal = sum([...recent.filter((t) => outgoing(t) && t.status === "completed"), ctx.tx]);
       if (inTotal < 1_000 || outTotal < inTotal * 0.8) return null;
       return {
-        reason: `${money(outTotal, ctx.tx.currency)} left the account within two hours of ${money(inTotal, ctx.tx.currency)} arriving.`,
+        reason: `${money(outTotal)} left the account within two hours of ${money(inTotal)} arriving.`,
         transactionIds: [...inbound.map((t) => t.id), ctx.tx.id],
         details: { inTotal, outTotal, ratio: +(outTotal / inTotal).toFixed(2) },
       };
@@ -91,7 +95,7 @@ export const RULES: Rule[] = [
     score: 35,
     evaluate(ctx) {
       const d = ctx.device;
-      if (!outgoing(ctx.tx) || ctx.tx.amount < 2_000 || !d) return null;
+      if (!outgoing(ctx.tx) || value(ctx.tx) < 2_000 || !d) return null;
       const age = ctx.tx.createdAt.getTime() - d.firstSeen.getTime();
       if (age > DAY) return null;
       return {
@@ -110,7 +114,7 @@ export const RULES: Rule[] = [
     score: 55,
     evaluate(ctx) {
       const change = ctx.lastProfileChange;
-      if (!outgoing(ctx.tx) || ctx.tx.amount < 500 || !change || !ctx.tx.counterparty) return null;
+      if (!outgoing(ctx.tx) || value(ctx.tx) < 500 || !change || !ctx.tx.counterparty) return null;
       if (ctx.tx.createdAt.getTime() - change.at.getTime() > DAY || ctx.knownCounterparties.has(ctx.tx.counterparty)) return null;
       const hours = Math.max(1, Math.round((ctx.tx.createdAt.getTime() - change.at.getTime()) / HOUR));
       return {
@@ -156,7 +160,7 @@ export const RULES: Rule[] = [
     severity: "high",
     score: 50,
     evaluate(ctx) {
-      const small = (t: Transaction) => t.kind === "card_charge" && t.amount < 5;
+      const small = (t: Transaction) => t.kind === "card_charge" && value(t) < 5;
       if (!small(ctx.tx)) return null;
       const group = [...within(ctx, 15 * MIN).filter(small), ctx.tx];
       const declined = group.filter((t) => t.status === "declined").length;
@@ -164,7 +168,7 @@ export const RULES: Rule[] = [
       const times = group.map((t) => t.createdAt.getTime());
       const span = Math.max(1, Math.round((Math.max(...times) - Math.min(...times)) / MIN));
       return {
-        reason: `${group.length} card charges under ${money(5, ctx.tx.currency)} within ${span} minute${span === 1 ? "" : "s"}, ${declined} declined.`,
+        reason: `${group.length} card charges under ${money(5)} within ${span} minute${span === 1 ? "" : "s"}, ${declined} declined.`,
         transactionIds: group.map((t) => t.id),
         details: { charges: group.length, declined, minutes: span },
       };
@@ -193,9 +197,9 @@ export const RULES: Rule[] = [
       if (!ctx.history.length) return null;
       const last = ctx.history.reduce((a, t) => (t.createdAt > a ? t.createdAt : a), new Date(0));
       const idleDays = (ctx.tx.createdAt.getTime() - last.getTime()) / DAY;
-      const med = median(ctx.history.map((t) => t.amount));
-      if (idleDays < 60 || med <= 0 || ctx.tx.amount < med * 10) return null;
-      return { reason: `First activity in ${Math.round(idleDays)} days, ${Math.round(ctx.tx.amount / med)} times the usual amount.`, transactionIds: [ctx.tx.id], details: { idleDays: Math.round(idleDays), median: med } };
+      const med = median(ctx.history.map(value));
+      if (idleDays < 60 || med <= 0 || value(ctx.tx) < med * 10) return null;
+      return { reason: `First activity in ${Math.round(idleDays)} days, ${Math.round(value(ctx.tx) / med)} times the usual amount.`, transactionIds: [ctx.tx.id], details: { idleDays: Math.round(idleDays), median: med } };
     },
   },
 ];

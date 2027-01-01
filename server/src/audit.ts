@@ -34,7 +34,14 @@ export function seal(e: Omit<AuditEntry, "hash">): AuditEntry {
   return { ...e, hash: hashEntry(e) };
 }
 
-export function verify(entries: AuditEntry[]): { ok: true; count: number } | { ok: false; brokenAt: number; reason: string } {
+/** An entry noted somewhere else, for example in yesterday's report. */
+export interface Anchor { seq: number; hash: string }
+
+/**
+ * Checks the whole chain. A chain can't show by itself that its last entries were cut off, so
+ * verify also returns the head: note it outside the database, and pass it back later as the anchor.
+ */
+export function verify(entries: AuditEntry[], anchor?: Anchor): { ok: true; count: number; head: Anchor } | { ok: false; brokenAt: number; reason: string } {
   let prev = GENESIS;
   for (const [i, e] of entries.entries()) {
     if (e.seq !== i + 1) return { ok: false, brokenAt: e.seq, reason: "an entry is missing" };
@@ -42,5 +49,7 @@ export function verify(entries: AuditEntry[]): { ok: true; count: number } | { o
     if (hashEntry(e) !== e.hash) return { ok: false, brokenAt: e.seq, reason: "its contents changed after it was written" };
     prev = e.hash;
   }
-  return { ok: true, count: entries.length };
+  if (anchor && anchor.seq > entries.length) return { ok: false, brokenAt: entries.length + 1, reason: "entries at the end are missing" };
+  if (anchor && anchor.seq > 0 && entries[anchor.seq - 1]!.hash !== anchor.hash) return { ok: false, brokenAt: anchor.seq, reason: "the log was rewritten since it was noted" };
+  return { ok: true, count: entries.length, head: { seq: entries.length, hash: prev } };
 }

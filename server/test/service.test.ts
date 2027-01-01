@@ -82,6 +82,53 @@ describe.each(stores)("workflow on %s", (_name, make) => {
     expect(r.hits.map((h) => h.ruleId)).toContain("account_takeover");
   });
 
+  it("a payment that was stopped doesn't make its payee a known one", async () => {
+    await repo.addProfileChange("c1", "password_reset", min(-90));
+    const pay = (at: Date) => svc.ingest(tx("transfer_out", 2_600, at, { counterparty: "ACC-THIEF", deviceId: "new-phone" }));
+    expect(await pay(min(-10))).toMatchObject({ decision: "block" });
+    expect(await pay(T0)).toMatchObject({ decision: "block", hits: expect.arrayContaining([expect.objectContaining({ ruleId: "account_takeover" })]) });
+  });
+
+  it("sees an account that has been quiet for longer than the history it loads", async () => {
+    await svc.ingest(tx("card_charge", 100, min(-200 * 1440)));
+    const r = await svc.ingest(tx("transfer_out", 5_000, T0, { counterparty: "ACC-1" }));
+    expect(r.hits.find((h) => h.ruleId === "dormant_spike")?.details).toMatchObject({ idleDays: 200 });
+  });
+
+  it("answers a repeated request the same way, once", async () => {
+    await svc.ingest(tx("deposit", 9_500, min(-3000)));
+    await svc.ingest(tx("deposit", 9_800, min(-1500)));
+    const t = tx("deposit", 9_900, T0);
+    const first = await svc.ingest(t);
+    expect(await svc.ingest(t)).toEqual(first);
+    expect(first.alertId).toBeTruthy();
+    expect((await repo.auditLog()).filter((e) => e.action.startsWith("alert."))).toHaveLength(1);
+    await expect(svc.ingest({ ...t, amount: 1 })).rejects.toThrow("already scored with different details");
+  });
+
+  it("scores one customer's payments in turn, so a pattern can't slip through by arriving at once", async () => {
+    const rs = await Promise.all([9_500, 9_600, 9_700, 9_800].map((a) => svc.ingest(tx("deposit", a, T0))));
+    expect(rs.map((r) => r.decision).sort()).toEqual(["allow", "allow", "review", "review"]);
+    expect(await repo.listAlerts({ status: "open" })).toHaveLength(1);
+  });
+
+  it("refuses a currency it has no rate for instead of guessing", async () => {
+    await expect(svc.ingest(tx("deposit", 9_500, T0, { currency: "JPY" }))).rejects.toThrow("no exchange rate for JPY");
+    const withRates = new Service(repo, { rates: { JPY: 0.0062 } });
+    const t = tx("deposit", 9_500, T0, { currency: "JPY" });
+    await withRates.ingest(t);
+    expect((await repo.getTransactions([t.id]))[0]).toMatchObject({ amount: 9_500, currency: "JPY", baseAmount: 58.9, decision: "allow" });
+  });
+
+  it("two analysts can't open a case from the same alert, and two notes at once are both kept", async () => {
+    const { alertId } = await structuring();
+    const both = await Promise.allSettled([svc.openCase([alertId!], maya), svc.openCase([alertId!], ola)]);
+    expect(both.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const [c] = await repo.listCases();
+    await Promise.all(["one", "two", "three"].map((text) => svc.addNote(c!.id, maya, text)));
+    expect((await repo.getCase(c!.id))!.notes.map((x) => x.text).sort()).toEqual(["one", "three", "two"]);
+  });
+
   it("closes a case only with a different lead's approval", async () => {
     const { alertId } = await structuring();
     const c = await svc.openCase([alertId!], maya);
@@ -117,6 +164,39 @@ describe.each(stores)("workflow on %s", (_name, make) => {
     await expect(svc.reviewScreening(s.id, ola, "dismissed", "x")).rejects.toThrow("only a potential match");
   });
 
+  it("holds payments while a sanctions match is open, stops them once it's confirmed, and a second lead lifts it", async () => {
+    const pay = () => svc.ingest(tx("card_charge", 12, T0, { customerId: "c9", deviceId: null }));
+    const { screening } = await svc.saveCustomer({ id: "c9", name: "Evgenia Oriol", dob: "1985-01-30", country: "LV" }, "core");
+    expect(screening).toMatchObject({ status: "potential_match" });
+    expect(await pay()).toMatchObject({ decision: "review", alertId: null, hold: expect.stringContaining("waiting for review") });
+    await svc.reviewScreening(screening!.id, ola, "confirmed", "Same person");
+    expect(await pay()).toMatchObject({ decision: "block", hold: expect.stringContaining("frozen") });
+    await expect(svc.unfreeze("c9", maya, "x")).rejects.toThrow("only a lead");
+    await expect(svc.unfreeze("c9", ola, "Mistake")).rejects.toThrow("can't lift");
+    await svc.unfreeze("c9", sam, "Passport shows another person; listed entry has a different place of birth.");
+    expect(await pay()).toMatchObject({ decision: "allow", hold: null });
+    expect((await repo.auditLog({ entity: "customer", entityId: "c9" })).map((e) => e.action))
+      .toEqual(["customer.added", "screening.run", "screening.confirmed", "customer.unfrozen"]);
+  });
+
+  it("a confirmed PEP is watched more closely, not stopped", async () => {
+    const { screening } = await svc.saveCustomer({ id: "c8", name: "Camille Renard", dob: "1969-05-18", country: "FR" }, "core");
+    expect(screening?.matches[0]?.entry.list).toMatch(/^PEP/);
+    await svc.reviewScreening(screening!.id, ola, "confirmed", "Former deputy minister");
+    expect(await repo.getCustomer("c8")).toMatchObject({ pep: true, riskTier: "high" });
+    expect(await svc.ingest(tx("card_charge", 12, T0, { customerId: "c8" }))).toMatchObject({ decision: "allow" });
+  });
+
+  it("screens again only when the name, birth date or country changes, and never calls an unreadable name clear", async () => {
+    const save = (name: string) => svc.saveCustomer({ id: "c7", name, country: "ES" }, "core");
+    expect((await save("Ana Ruiz")).screening).toMatchObject({ status: "clear" });
+    expect((await save("Ana Ruiz")).screening).toBeNull();
+    expect((await save("Дориан Вашкевич")).screening).toMatchObject({ status: "potential_match" });
+    const { screening } = await save("王小明");
+    expect(screening).toMatchObject({ status: "potential_match", matches: [], note: expect.stringContaining("script") });
+    expect((await repo.getScreening(screening!.id))!.note).toBe(screening!.note);
+  });
+
   it("writes every change to a verifiable audit chain", async () => {
     const { alertId } = await structuring();
     const c = await svc.openCase([alertId!], maya);
@@ -124,7 +204,7 @@ describe.each(stores)("workflow on %s", (_name, make) => {
     await svc.decide(c.id, ola, true);
     const log = await repo.auditLog();
     expect(log.map((e) => e.action)).toEqual(["alert.raised", "case.opened", "case.proposed", "case.closed"]);
-    expect(verify(log)).toEqual({ ok: true, count: 4 });
+    expect(verify(log)).toMatchObject({ ok: true, count: 4 });
     expect(await svc.verifyAudit()).toMatchObject({ ok: true });
     expect((await repo.auditLog({ entity: "case", entityId: c.id })).map((e) => e.actor)).toEqual(["maya", "maya", "ola"]);
   });
@@ -139,23 +219,35 @@ describe.each(stores)("workflow on %s", (_name, make) => {
 });
 
 describe.runIf(pool)("postgres only", () => {
+  it("migrates once when several servers start together", async () => {
+    await pool!.query("drop schema public cascade; create schema public");
+    await Promise.all([migrate(pool!), migrate(pool!), migrate(pool!)]);
+    expect((await pool!.query("select name from schema_migrations order by name")).rows).toHaveLength(2);
+  });
+
   it("refuses edits to the audit log and keeps the chain under concurrent writes", async () => {
     await pool!.query("drop schema public cascade; create schema public");
     await migrate(pool!);
     const repo = PgRepo.fromPool(pool!);
     await Promise.all(Array.from({ length: 20 }, (_, i) =>
       repo.tx((r) => r.appendAudit({ at: T0.toISOString(), actor: `w${i}`, action: "test", entity: "x", entityId: String(i), data: { i } }))));
-    expect(verify(await repo.auditLog())).toEqual({ ok: true, count: 20 });
+    expect(verify(await repo.auditLog())).toMatchObject({ ok: true, count: 20 });
     await expect(pool!.query("update audit_log set actor='mallory' where seq=1")).rejects.toThrow("append-only");
     await expect(pool!.query("delete from audit_log where seq=1")).rejects.toThrow("append-only");
+    await expect(pool!.query("truncate audit_log")).rejects.toThrow("append-only");
   });
 
-  it("the database itself refuses a self-approved closure", async () => {
+  it("the database itself refuses a closure approved by its proposer, by nobody, or never proposed", async () => {
     const repo = PgRepo.fromPool(pool!);
     await repo.upsertCustomer(customer);
     const at = new Date();
-    await expect(repo.saveCase({ id: "CASE-X", customerId: "c1", alertIds: [], status: "closed", priority: "low", assignee: "maya", openedAt: at, dueAt: at,
-      proposed: { disposition: "false_positive", by: "maya", reason: "r", at }, closed: { disposition: "false_positive", approvedBy: "maya", at }, notes: [] }))
-      .rejects.toThrow("four_eyes");
+    const close = (by: string | null, approvedBy: string | null) => repo.saveCase({
+      id: "CASE-X", customerId: "c1", alertIds: [], status: "closed", priority: "low", assignee: "maya", openedAt: at, dueAt: at, notes: [],
+      proposed: by === null ? null : { disposition: "false_positive", by, reason: "r", at },
+      closed: { disposition: "false_positive", approvedBy: approvedBy as string, at } });
+    await expect(close("maya", "maya")).rejects.toThrow("four_eyes");
+    await expect(close("maya", null)).rejects.toThrow("four_eyes");
+    await expect(close(null, "ola")).rejects.toThrow("four_eyes");
+    await close("maya", "ola");
   });
 });

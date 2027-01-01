@@ -65,7 +65,7 @@ export function TelemetryPage({ b }: PageProps) {
               <div key={i}><span style={{ height: `${(c / maxC) * 100}%` }} title={`${c} transactions`} /><small>≤{buckets[i]}</small></div>
             ))}
           </div>
-          <p className="muted">Milliseconds, from loading the customer's context to the decision. These are in-memory numbers; with PostgreSQL the three indexed context queries dominate.</p>
+          <p className="muted">Milliseconds, from loading the customer's context to the decision. These are in-memory numbers; with PostgreSQL the indexed context queries dominate.</p>
         </Card>
         <Card title="Decisions" aside="riskdesk.transactions.scored">
           {(["allow", "review", "block"] as const).map((k) => (
@@ -75,7 +75,7 @@ export function TelemetryPage({ b }: PageProps) {
               <b>{t.decisions[k]}</b>
             </div>
           ))}
-          <p className="muted">{((1 - t.decisions.allow! / total) * 100).toFixed(1)}% of transactions needed a person, which is what keeps a team's queue workable.</p>
+          <p className="muted">{((1 - t.decisions.allow! / total) * 100).toFixed(1)}% of transactions needed a person, which is what keeps a team's queue workable. Most of the reviews here are one customer's: an open sanctions match holds every payment until someone decides.</p>
         </Card>
       </div>
       <Card title="Alerts by rule" aside="riskdesk.rule.hits">

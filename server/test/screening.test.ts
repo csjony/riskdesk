@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import list from "../data/watchlist.json" with { type: "json" };
-import { jaroWinkler, normalise, screen, type ListEntry } from "../src/screening.js";
+import { jaroWinkler, normalise, readable, screen, type ListEntry } from "../src/screening.js";
 
 const entries = list.entries as ListEntry[];
 
@@ -23,6 +23,15 @@ describe("screening", () => {
   it("a different year of birth lowers a borderline name match below the threshold", () => {
     expect(screen({ name: "Raphael Ondra" }, entries)[0]?.entry.id).toBe("PEP-2002");
     expect(screen({ name: "Raphael Ondra", dob: "1999-04-04" }, entries)).toEqual([]);
+  });
+  it("reads Cyrillic, Greek and letters that aren't a letter with an accent", () => {
+    expect(screen({ name: "Дориан Вашкевич" }, entries)[0]?.entry.id).toBe("SAN-1001");
+    expect(normalise("Łukasz Ørsted")).toEqual(["lukasz", "orsted"]);
+    expect(normalise("Γιώργος Παπαδόπουλος")).toEqual(["giorgos", "papadopoulos"]);
+  });
+  it("knows when it can't read a name", () => {
+    for (const name of ["Дориан Вашкевич", "Anaïs O'Connor-Łuk", "José"]) expect(readable(name), name).toBe(true);
+    for (const name of ["王小明", "محمد علي", "Li 王", "", "123"]) expect(readable(name), name).toBe(false);
   });
   it("leaves unrelated names alone", () => {
     for (const name of ["Ana Ruiz", "Liam O'Connor", "Mei Lin Chen", "Olusegun Bakare", "Sofia Rossi"]) {
